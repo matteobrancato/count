@@ -834,6 +834,15 @@ def _stats(expanded: pd.DataFrame, auto: pd.DataFrame) -> dict:
 _STACK_COLS = ["Backlog", "In Progress", "To be Updated", "Partially Automated"]
 _STACK_LABELS = {"Partially Automated": "Partially", "In Progress": "In progress"}
 
+# The Automated cell is its total with one line per framework under it, the way
+# Outstanding stacks its categories: three columns that all answer "automated with
+# what" cost more width than their numbers needed, and a reader had to add them up
+# to see they were the total.  An icon, not the name; the header carries the legend.
+# Order is the migration's: oldest first.  The emoji selector keeps ☕ and ⚡ from
+# turning into plain text glyphs where the font has both.
+_FRAMEWORK_ICONS = {"Java": "☕️", "TestIM": "⚡️", "Playwright": "🎭",
+                    "iOS": "🍎", "Android": "🤖"}
+
 _AUTO_SLIM_COLS = ["case_id", "country_label", "device", "framework"]
 
 
@@ -2051,9 +2060,19 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
     # three headers wide enough to hold "PARTIALLY AUTOMATED" cost more width
     # than the numbers inside them ever needed.
     stack_cols = [c for c in _STACK_COLS if c in num_cols]
+    # The framework columns fold into the Automated cell; without an Automated
+    # column to fold into they would have nowhere to go, so they stay as they were.
+    fw_cols = ([c for c in _FRAMEWORK_ICONS if c in num_cols]
+               if "Automated" in num_cols else [])
+    # A framework no row uses is not a line to draw (and not a legend entry).
+    fw_used = [c for c in fw_cols if int(df[c].sum())]
     items: list[tuple[str, object]] = []
     for c in num_cols:
-        if c not in stack_cols:
+        if c in fw_cols:
+            continue
+        if c == "Automated" and fw_cols:
+            items.append(("auto", fw_used))
+        elif c not in stack_cols:
             items.append(("col", c))
         elif not any(k == "stack" for k, _ in items):
             items.append(("stack", stack_cols))
@@ -2072,12 +2091,23 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
                   != df["Coverage %"].round(1)).any())
     )
     cov_head = "Coverage excl. Partially" if leads_ex else "Coverage"
+    def _head_cell(kind: str, value: object) -> str:
+        if kind == "col":
+            return f'<th>{value}</th>'
+        if kind == "auto":
+            # A non-breaking space: the legend wraps between entries, never between
+            # an icon and its name.
+            legend = " · ".join(f"{_FRAMEWORK_ICONS[c]} {c}" for c in value)  # type: ignore[attr-defined]
+            return ('<th>Automated'
+                    + (f'<span class="th-sub fw-legend">{legend}</span>' if legend else '')
+                    + '</th>')
+        return '<th>Outstanding</th>'
+
     head = (
         '<thead><tr>'
         '<th class="l">Business Unit</th>'
         + ('<th class="l">Scope</th>' if show_scope else '')
-        + "".join(f'<th>{v}</th>' if k == "col" else '<th>Outstanding</th>'
-                   for k, v in items)
+        + "".join(_head_cell(k, v) for k, v in items)
         + (f'<th>Automation save<span class="th-sub">'
            f'{html.escape(save_unit)}</span></th>' if saves is not None else '')
         + f'<th class="l">{cov_head}</th></tr></thead>'
@@ -2122,7 +2152,21 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
             # figures line up under the header and with every other column.
             return f'<td><span class="stack">{lines}</span></td>'
 
-        nums = "".join(_plain(v) if k == "col" else _stacked(v)  # type: ignore[arg-type]
+        def _auto(cols: list[str], r: pd.Series = r) -> str:
+            # The total as it always was, then one line per framework that has
+            # rows: icon left, figure right, the same two-track grid idea as the
+            # Outstanding block.  The icon says which framework in a word it
+            # does not need; the header legend and the label say it for anyone
+            # who has to ask.
+            lines = "".join(
+                f'<i role="img" aria-label="{c}" title="{c}">{_FRAMEWORK_ICONS[c]}</i>'
+                f"<b>{int(r[c]):,}</b>"
+                for c in cols if int(r[c]))
+            return (f'<td class="strong"><span class="auto-total">{int(r["Automated"]):,}</span>'
+                    + (f'<span class="fwstack">{lines}</span>' if lines else "")
+                    + '</td>')
+
+        nums = "".join(_plain(v) if k == "col" else _auto(v) if k == "auto" else _stacked(v)  # type: ignore[arg-type]
                        for k, v in items)
         # Only where the two differ: with no partial rows the second line would
         # repeat the first to the decimal, and a duplicated number reads as a

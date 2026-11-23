@@ -814,6 +814,38 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     text-align: right;
     font-variant-numeric: tabular-nums;
 }}
+/* Automated: the total, then a line per framework under it (icon · figure).  The
+   same quiet figure as the Outstanding block, so the total stays the loudest thing
+   in the cell; the icon column is fixed so the figures line up on every row. */
+.bl-summary .auto-total {{ display: block; }}
+.bl-summary .fwstack {{
+    display: inline-grid;
+    grid-template-columns: 22px 42px;
+    gap: 1px 4px;
+    margin-top: 3px;
+    line-height: 1.15;
+}}
+.bl-summary .fwstack i {{
+    font-style: normal;
+    font-size: 13px;
+    text-align: center;
+    align-self: center;
+}}
+.bl-summary .fwstack b {{
+    font-weight: 600;
+    font-size: 12px;
+    color: {c['text']};
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}}
+/* The legend under "Automated": names for the icons, wrapped rather than allowed
+   to widen the column. */
+.bl-summary .fw-legend {{
+    max-width: 132px;
+    margin-left: auto;
+    white-space: normal;
+    line-height: 1.35;
+}}
 /* Coverage with the partial gaps out of the baseline — a second, quieter line
    under the bar, right-aligned with the percentage above it.  Same treatment as
    `.bl-pct` in the Backlog cell: present for whoever looks for it, never loud
