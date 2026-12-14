@@ -88,6 +88,9 @@ BROWSERSTACK_USERNAME   = "..."         # BrowserStack > Account & Profile > Acc
 BROWSERSTACK_ACCESS_KEY = "..."
 ```
 
+If the section does not appear, open the page with `?debug=1`: the last line says which
+of the two was found (names only, never values).
+
 ---
 
 ## Scopes and the global filter

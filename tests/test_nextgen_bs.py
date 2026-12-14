@@ -66,8 +66,8 @@ def api(monkeypatch):
         if isinstance(answer, Exception):
             raise answer
         return answer
-    monkeypatch.setattr(ng, "_secret", lambda name: {"BROWSERSTACK_USERNAME": "someone",
-                                                     "BROWSERSTACK_ACCESS_KEY": "s3cr3t"}[name])
+    monkeypatch.setattr(ng, "_all_secrets", lambda: {"BROWSERSTACK_USERNAME": "someone",
+                                                     "BROWSERSTACK_ACCESS_KEY": "s3cr3t"})
     monkeypatch.setattr(ng.requests, "get", get)
     monkeypatch.setattr(ng.time, "sleep", lambda _s: None)
     ng._fetch_raw.clear()
@@ -87,6 +87,38 @@ class TestReadOnly:
         with pytest.raises(ng.BrowserStackError) as exc:
             ng.load()
         assert "s3cr3t" not in str(exc.value) and "BROWSERSTACK_ACCESS_KEY" in str(exc.value)
+
+
+class TestTheKeysInTheSecrets:
+    @pytest.mark.parametrize("secrets", [
+        {"BROWSERSTACK_USERNAME": "u", "BROWSERSTACK_ACCESS_KEY": "k"},
+        {"browserstack_user": "u", "BROWSERSTACK_API_KEY": "k"},
+        {"browserstack": {"username": "u", "access_key": "k"}},
+        # appended at the end of the file, so TOML puts them in the last table
+        {"TESTRAIL_USER": "x", "automation_coefficient": {
+            "default": 0.002, "BROWSERSTACK_USERNAME": "u", "BROWSERSTACK_ACCESS_KEY": "k",
+            "next_gen": {"Microservices": 0.003}}},
+    ])
+    def test_they_are_found_wherever_they_were_written(self, monkeypatch, secrets):
+        monkeypatch.setattr(ng, "_all_secrets", lambda: secrets)
+        assert ng._credentials() == ("u", "k") and ng.configured()
+
+    def test_another_service_s_key_is_never_taken(self, monkeypatch):
+        monkeypatch.setattr(ng, "_all_secrets", lambda: {
+            "TESTRAIL_USER": "x", "TESTRAIL_API_KEY": "y", "jira": {"username": "a", "api_key": "b"}})
+        assert ng._credentials() == ("", "") and not ng.configured()
+
+    def test_an_empty_value_is_not_set(self, monkeypatch):
+        monkeypatch.setattr(ng, "_all_secrets", lambda: {"BROWSERSTACK_USERNAME": "u",
+                                                         "BROWSERSTACK_ACCESS_KEY": "  "})
+        assert not ng.configured()
+
+    def test_the_diagnosis_names_them_and_never_shows_a_value(self, monkeypatch):
+        monkeypatch.setattr(ng, "_all_secrets", lambda: {"BROWSERSTACK_USERNAME": "someone",
+                                                         "BROWSERSTACK_PASS": "s3cr3t"})
+        said = ng.setup_state()
+        assert "access key MISSING" in said and "BROWSERSTACK_PASS" in said
+        assert "someone" not in said and "s3cr3t" not in said
 
 
 # ── reading ──────────────────────────────────────────────────────────────────
@@ -257,7 +289,7 @@ class TestScope:
 
     def test_it_is_offered_only_once_both_keys_are_in_the_secrets(self, monkeypatch):
         have: dict[str, str] = {}
-        monkeypatch.setattr(ng, "_secret", lambda name: have.get(name, ""))
+        monkeypatch.setattr(gf.nextgen_bs, "_all_secrets", lambda: have)
         assert "next_gen_bs" not in gf.scopes_available()
         have["BROWSERSTACK_USERNAME"] = "someone"
         assert "next_gen_bs" not in gf.scopes_available()

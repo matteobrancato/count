@@ -15,7 +15,7 @@ deploy_guard.reload_after_deploy()
 
 # E402 on purpose: these imports MUST follow the guard, or a deploy runs the new
 # app.py against the old src/ modules (see deploy_guard).
-from src import freshness  # noqa: E402
+from src import freshness, nextgen_bs  # noqa: E402
 from src import testrail_client as tr  # noqa: E402
 from src.methodology import METHODOLOGY_MD  # noqa: E402
 from src.ui import (  # noqa: E402
@@ -69,6 +69,7 @@ def _report_timings(total: float) -> None:
         rows = "".join(f"| {label} | {secs:.3f} |\n" for label, secs in ranked)
         st.markdown(f"**Run timings** — {total:.2f}s total\n\n"
                     f"| section | seconds |\n|---|---:|\n{rows}")
+        st.caption(nextgen_bs.setup_state())
 
 
 # -------------------------------------------------------------------- freshness

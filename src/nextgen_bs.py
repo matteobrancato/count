@@ -28,8 +28,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,8 +47,11 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://test-management.browserstack.com"
 PROJECT = "PR-182"            # the id the API takes
 PROJECT_WEB_ID = 4381624      # the id the same project has in the address bar
-SECRET_USER = "BROWSERSTACK_USERNAME"
-SECRET_KEY = "BROWSERSTACK_ACCESS_KEY"
+# The documented name first, then the spellings people reach for.
+SECRET_USERS = ("BROWSERSTACK_USERNAME", "BROWSERSTACK_USER", "BROWSERSTACK_USER_NAME")
+SECRET_KEYS = ("BROWSERSTACK_ACCESS_KEY", "BROWSERSTACK_ACCESSKEY", "BROWSERSTACK_API_KEY",
+               "BROWSERSTACK_KEY", "BROWSERSTACK_TOKEN")
+SECRET_USER, SECRET_KEY = SECRET_USERS[0], SECRET_KEYS[0]
 
 # The documented maximum, and the documented limit is 300 requests a minute.
 _PAGE_SIZE = 300
@@ -67,24 +71,59 @@ class BrowserStackError(RuntimeError):
     """BrowserStack could not be read.  The message is meant to be shown."""
 
 
-def _secret(name: str) -> str:
+def _all_secrets() -> Mapping:
     try:
-        value = st.secrets.get(name)
+        return st.secrets.to_dict()
     except Exception:                                                   # noqa: BLE001
-        return ""          # no secrets file at all: the same as "not set"
-    return str(value).strip() if value is not None else ""
+        return {}          # no secrets file at all: the same as "not set"
+
+
+def _named(table: Mapping, prefix: str = "") -> dict[str, str]:
+    """{NAME: value} of every BrowserStack secret, wherever it was written.
+
+    A line added at the END of the secrets belongs to the last `[table]` above it
+    (TOML's rule, and the natural place to add one), so the tables are searched
+    too; `[browserstack]` with a `username` in it reads as BROWSERSTACK_USERNAME.
+    The top level wins over a table."""
+    found: dict[str, str] = {}
+    nested: dict[str, str] = {}
+    for key, value in table.items():
+        name = re.sub(r"[^A-Z0-9]+", "_", str(key).upper())
+        if isinstance(value, Mapping):
+            nested |= _named(value, name)
+            continue
+        if not name.startswith("BROWSERSTACK"):
+            name = f"{prefix}_{name}"
+        if name.startswith("BROWSERSTACK") and str(value).strip():
+            found[name] = str(value).strip()
+    return nested | found
+
+
+def _credentials() -> tuple[str, str]:
+    """(username, access key), each "" when it is not in the secrets."""
+    named = _named(_all_secrets())
+    return (next((named[n] for n in SECRET_USERS if n in named), ""),
+            next((named[n] for n in SECRET_KEYS if n in named), ""))
 
 
 def configured() -> bool:
     """True once the username and the access key are in the secrets.  The section
     appears in the scope switch only then, as Martech does."""
-    return bool(_secret(SECRET_USER) and _secret(SECRET_KEY))
+    return all(_credentials())
+
+
+def setup_state() -> str:
+    """What was found in the secrets, for `?debug=1`: NAMES only, never a value."""
+    user, key = _credentials()
+    names = ", ".join(sorted(_named(_all_secrets()))) or "none"
+    return (f"Next Gen (beta): username {'found' if user else 'MISSING'}, access key "
+            f"{'found' if key else 'MISSING'} · BrowserStack names in the secrets: {names}")
 
 
 # ── the client: one GET, and nothing else ─────────────────────────────────────
 def _get(path: str, params: dict[str, Any]) -> dict:
     """GET *path* and return its JSON.  The only request this module can make."""
-    user, key = _secret(SECRET_USER), _secret(SECRET_KEY)
+    user, key = _credentials()
     if not (user and key):
         raise BrowserStackError(f"{SECRET_USER} and {SECRET_KEY} must both be set in the "
                                 f"app secrets.")
