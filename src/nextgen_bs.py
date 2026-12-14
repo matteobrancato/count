@@ -220,8 +220,32 @@ def _custom(case: dict) -> dict[str, Any]:
     """{field name in lower case: value} of a case's custom fields."""
     raw = case.get("custom_fields") or []
     pairs = raw.items() if isinstance(raw, dict) else (
-        (f.get("name") or f.get("field_name"), f.get("value")) for f in raw)
+        (f.get("name") or f.get("field_name"), _field_value(f)) for f in raw)
     return {str(name).strip().lower(): value for name, value in pairs if name}
+
+
+def _field_value(entry: dict) -> Any:
+    """A custom field's value.  BrowserStack's own pages send a multi-select with
+    an empty `value` and the choices in `options`, so those are read when there
+    is no value."""
+    if entry.get("value") not in (None, "", []):
+        return entry["value"]
+    return next((entry[k] for k in ("values", "options", "option") if entry.get(k)),
+                entry.get("value"))
+
+
+def _shape(raw_cases: list[dict], names: Iterable[str]) -> str:
+    """How BrowserStack sent the fields in *names*: the fullest example of each,
+    so that a format this module does not read can be told from an empty field."""
+    entries = [f for c in raw_cases for f in c.get("custom_fields") or [] if isinstance(f, dict)]
+    said = []
+    for name in names:
+        mine = [f for f in entries if str(f.get("name") or f.get("field_name")).strip().lower()
+                == name.lower()]
+        example = max((repr(f) for f in mine), key=len, default="")
+        said.append(f"{name}: in {len(mine):,} cases, e.g. {example[:220]}" if mine
+                    else f"{name}: not in the reply")
+    return " | ".join(said)
 
 
 def _token(raw: str) -> str:
@@ -257,7 +281,7 @@ def parse(case: dict) -> Case:
         covered=_tokens(cf.get(F_COVERED.lower())))
 
 
-def _check_readable(cases: list[Case]) -> None:
+def _check_readable(cases: list[Case], raw_cases: list[dict] | None = None) -> None:
     """Refuse a reply that carries none of what the figures are made of.  A field
     renamed in BrowserStack would otherwise read as "nothing is automated"."""
     missing = [name for name, seen in (
@@ -271,7 +295,9 @@ def _check_readable(cases: list[Case]) -> None:
         raise BrowserStackError(
             f"BrowserStack returned {len(cases):,} cases but none with "
             f"{', '.join(missing)}. Nothing is shown rather than counted as zero: a field "
-            f"may have been renamed, or the API does not return it.")
+            f"may have been renamed, or the API does not return it."
+            + (f" [{_shape(raw_cases, [m for m in missing if m in (F_STATUS, F_APPLIES, F_COVERED)])}]"
+               if raw_cases else ""))
 
 
 # What is kept of a case: the steps and descriptions are most of the payload and
@@ -295,12 +321,14 @@ def _slim(case: dict) -> dict:
 def _fetch_raw() -> dict:
     """{"cases": [plain dict, …], "read_at": …}: every case of the project."""
     by_id: dict[str, dict] = {}
+    as_sent: list[dict] = []
     declared = 0
     page: int | None = 1
     for _ in range(_MAX_PAGES):
         payload = _get(f"/api/v2/projects/{PROJECT}/test-cases",
                        {"p": page, "page_size": _PAGE_SIZE})
         for raw in payload.get("test_cases") or []:
+            as_sent.append({"custom_fields": raw.get("custom_fields")})
             by_id[str(raw.get("identifier"))] = _slim(raw)
         info = payload.get("info") or {}
         declared = int(info.get("count") or 0)
@@ -317,7 +345,7 @@ def _fetch_raw() -> dict:
     if abs(declared - len(cases)) > max(5, declared // 100):
         raise BrowserStackError(f"Only {len(cases):,} of the {declared:,} cases BrowserStack "
                                 f"declares were read; nothing is shown.")
-    _check_readable([parse(c) for c in cases])
+    _check_readable([parse(c) for c in cases], as_sent)
     return {"cases": cases, "read_at": time.time()}
 
 

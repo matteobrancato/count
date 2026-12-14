@@ -165,6 +165,19 @@ class TestReading:
         with pytest.raises(ng.BrowserStackError, match=said):
             ng.load()
 
+    def test_the_refusal_shows_how_the_field_arrived(self, api):
+        raw = _raw(covered=["WTR"])
+        raw["custom_fields"][1] = {"name": "multi_countries", "value": None, "kind": "odd"}
+        api.answers.append(_page([raw]))
+        with pytest.raises(ng.BrowserStackError, match=r"multi_countries: in 1 cases.*'kind': 'odd'"):
+            ng.load()
+
+    def test_a_multi_select_sent_as_options_is_read(self):
+        raw = _raw()
+        raw["custom_fields"][1] = {"name": "multi_countries", "value": None,
+                                   "options": [{"option_value": "WTR"}, {"option_value": "LV"}]}
+        assert ng.parse(raw).applies == ("WTR", "LV")
+
     def test_steps_are_not_kept_in_the_cache(self):
         assert "steps" not in ng._slim(_raw())
         assert ng.parse(ng._slim(_raw(covered=["WTR"]))) == _case(covered=["WTR"])
