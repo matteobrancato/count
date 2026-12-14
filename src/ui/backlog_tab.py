@@ -75,7 +75,7 @@ from ..bu_rules import (
 )
 from ..freshness import DAY_TTL, computed_cache
 from ..rules_engine import _apply_framework_precedence, evaluate_rules
-from . import bu_popup, choice, global_filter, martech_tab
+from . import bu_popup, choice, global_filter, martech_tab, nextgen_bs_tab
 from .styles import (
     COLORS,
     COVERAGE_TARGET,
@@ -2298,6 +2298,9 @@ def render() -> None:
     scope, _bu = global_filter.current()
     if scope == "martech":
         martech_tab.render(picked=picked)
+        return
+    if scope == "next_gen_bs":
+        nextgen_bs_tab.render()
         return
     run = _run_picker(scope)
     loaded = _load_run(run, scope)

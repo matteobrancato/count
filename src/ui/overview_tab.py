@@ -172,6 +172,10 @@ def render() -> None:
                 "Martech has no baseline: its backlog is one plan, shown in the "
                 "Backlog tab.")
         return
+    if scope == "next_gen_bs":
+        st.info("The Overview counts the TestRail data. The Next Gen beta reads "
+                "BrowserStack: its figures are all in the Backlog tab.")
+        return
     rules = [r for r in ALL_RULES if r.scope == scope]
     if not rules:
         st.info(f"No rules defined for {scope_lbl}.")

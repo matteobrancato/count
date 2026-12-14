@@ -43,6 +43,11 @@ raised, Failed = query raised to MQA, N/A = not applicable. *Progress* is merged
 (total − N/A): the share of a backlog, **not a coverage**, so it is never compared
 with the 80% target. Martech is not in the Overview.
 
+**Next Gen (beta)** — the Next Gen project read from BrowserStack, where it moved on
+30 November 2026. A test section: its counting rule is not agreed yet, so its figures
+are not to be quoted, and they enter no other total. **Microservices** is a separate
+scope and still reads TestRail.
+
 **The baseline** (what the Backlog tab measures) — depends on the scope:
 
 | Scope | What's in the baseline | Device |

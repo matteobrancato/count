@@ -72,6 +72,22 @@ MARTECH_TESTRAIL_API_KEY = "..."        # generated on aswatson.testrail.io (My 
 `TESTRAIL_API_KEY_MARTECH`, `TESTRAIL_USER_MARTECH` and `TESTRAIL_URL_MARTECH` are read
 too, for anyone who follows the main account's naming; the `MARTECH_…` name wins if both exist.
 
+### Next Gen (beta), from BrowserStack
+
+Next Gen is the first project moved from TestRail to BrowserStack Test Management.
+**🧩 Next Gen (beta)** reads it there (project PR-182), next to **Microservices**, which
+still reads TestRail and is unchanged. It is a test section: it shows the figures twice,
+with the Microservices rule and counting every country a case applies to, until one of
+the two is chosen, and lists what is missing in BrowserStack.
+
+It is **read-only** (the module can only issue GET requests) and offered only once both
+keys are in the secrets. Add, above any `[table]`:
+
+```toml
+BROWSERSTACK_USERNAME   = "..."         # BrowserStack > Account & Profile > Access Key
+BROWSERSTACK_ACCESS_KEY = "..."
+```
+
 ---
 
 ## Scopes and the global filter
@@ -81,7 +97,7 @@ in the app — sections read it via `global_filter.current()` and never render t
 own:
 
 ```
-[ 🌐 Website | 📱 Mobile App | 🧩 Microservices | 🎯 Martech ]
+[ 🌐 Website | 📱 Mobile App | 🧩 Microservices | 🧩 Next Gen (beta) | 🎯 Martech ]
 ```
 
 The Business Unit is not picked there: it is the one whose row was last clicked in
@@ -127,11 +143,13 @@ app.py                      Streamlit entry point: credential gate, top bar
 │   ├── automation_save.py  Automation save: coefficient × configurations
 │   ├── martech.py          Martech: the backlog plan on the second TestRail
 │   │                       instance — own session and pacing, status counts → BUs
+│   ├── nextgen_bs.py       Next Gen (beta) read from BrowserStack — GET only
 │   └── ui/
 │       ├── global_filter.py  Scope switch + the BU last opened, shareable via URL
 │       ├── choice.py         The one pick-one control: a row of radio buttons
 │       ├── bu_popup.py       The Business Unit window and the click that opens it
 │       ├── martech_tab.py    Martech's table and BU window
+│       ├── nextgen_bs_tab.py The Next Gen (beta) section
 │       ├── isolation.py      Keeps one failing section from blanking the rest
 │       ├── backlog_tab.py    Backlog tab
 │       ├── coverage_tab.py   Coverage tab

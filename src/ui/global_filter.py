@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import martech
+from .. import martech, nextgen_bs
 from ..bu_rules import ALL_RULES
 from . import choice
 
@@ -32,17 +32,20 @@ _SCOPE_LABELS = {
     "website":    "🌐 Website",
     "mobile_app": "📱 Mobile App",
     "next_gen":   "🧩 Microservices",
+    "next_gen_bs": "🧩 Next Gen (beta)",
     "martech":    "🎯 Martech",
 }
 
 
 def scopes_available() -> list[str]:
-    """The scopes the rules define, then Martech once its API key is in the
-    secrets.  Martech has no rules: its data is one plan on another TestRail
-    instance (see `martech`)."""
+    """The scopes the rules define, then the two with a source of their own, each
+    once its API key is in the secrets: Next Gen read from BrowserStack (beta,
+    next to the Microservices it may one day replace — see `nextgen_bs`) and
+    Martech, one plan on another TestRail instance (see `martech`)."""
     present = {r.scope for r in ALL_RULES}
     scopes = [s for s in ("website", "mobile_app", "next_gen") if s in present]
-    return scopes + (["martech"] if martech.configured() else [])
+    return (scopes + (["next_gen_bs"] if nextgen_bs.configured() else [])
+            + (["martech"] if martech.configured() else []))
 
 
 def bus_for_scope(scope: str) -> list[str]:

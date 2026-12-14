@@ -386,7 +386,8 @@ _CHECKS = [
 
 def _has_baseline(scope: str) -> bool:
     """Whether *scope* is one the rules cover.  Martech is not: it reads one plan
-    on another TestRail instance, with no case-level baseline to check."""
+    on another TestRail instance, with no case-level baseline to check.  Nor is
+    the Next Gen beta, which reads BrowserStack."""
     return any(r.scope == scope for r in ALL_RULES)
 
 
@@ -435,6 +436,10 @@ def _unknown_downloads(df: pd.DataFrame, scope: str) -> None:
 def render_body(scope: str = "website") -> None:
     """The panel contents WITHOUT a container, so the caller decides whether it
     lives in a popover (utility bar) or an expander."""
+    if scope == "next_gen_bs":
+        st.caption("These checks read the TestRail baseline. What is missing in "
+                   "BrowserStack is listed in the Backlog tab.")
+        return
     if not _has_baseline(scope):
         st.caption("These checks read the TestRail baseline. Martech has none: its "
                    "backlog is one plan, shown as it stands in the Backlog tab.")
