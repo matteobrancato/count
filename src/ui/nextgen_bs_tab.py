@@ -99,11 +99,16 @@ def render() -> None:
     loaded = _load()
     if loaded is None:
         return
-    cases, _read_at = loaded
+    every, _read_at = loaded
+    # Cases only for countries of no BU here: said once, below, and in no figure.
+    cases = [c for c in every if not ng.elsewhere(c)]
+    away = sum(1 for c in every if c.counted) - sum(1 for c in cases if c.counted)
     live = [c for c in cases if c.counted]
     st.caption(
-        f"{len(cases):,} cases in project {ng.PROJECT}, {len(live):,} of them live "
-        f"regression cases")
+        f"{len(every):,} cases in project {ng.PROJECT}, {len(live):,} of them live "
+        f"regression cases"
+        + (f" · {away:,} more are only for countries of no Business Unit on this dashboard, "
+           f"and are not counted" if away else ""))
 
     # ── 1. like for like with the section next door ───────────────────────────
     same = ng.same_rule_rows(cases)

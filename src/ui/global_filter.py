@@ -24,7 +24,7 @@ from . import choice
 # Canonical display order for website BUs (the order the team reads them in,
 # ordering); BUs not listed fall to the end alphabetically.
 _BU_ORDER = [
-    "Drogas", "ICI Paris XL", "Kruidvat", "Marionnaud", "Savers",
+    "Drogas", "ICI Paris XL", "Kruidvat", "Savers",
     "Superdrug", "The Perfume Shop", "Trekpleister", "Watsons Turkey", "Watsons Ukraine",
 ]
 

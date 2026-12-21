@@ -279,15 +279,15 @@ def _runs(*specs):
 
 class TestMartechTable:
     def _table(self, clickable=True, selected=""):
-        runs = _runs(("KV NL", {1: 2, 2: 5, 7: 1}), ("KV BE", {2: 4}), ("MFR", {6: 7}),
+        runs = _runs(("KV NL", {1: 2, 2: 5, 7: 1}), ("KV BE", {2: 4}), ("DRG LV", {6: 7}),
                      ("SD", {7: 3}))
-        summary = martech.summary(runs, STATUSES, order=["Kruidvat", "Marionnaud"])
+        summary = martech.summary(runs, STATUSES, order=["Kruidvat", "Drogas"])
         return martech_tab._table_html(summary, selected, clickable)
 
     def test_every_bu_is_a_row_that_opens_its_window(self):
         out = self._table()
         assert 'class="bl-summary bl-clickable"' in out
-        for bu in ("Kruidvat", "Marionnaud", "Superdrug"):
+        for bu in ("Kruidvat", "Drogas", "Superdrug"):
             assert f'<tr data-bu="{bu}">' in out
 
     def test_the_headers_are_the_figures_and_the_statuses_that_occur(self):
@@ -323,10 +323,10 @@ class TestMartechTable:
         assert "data-bu" not in out and "bl-clickable" not in out and "<button" not in out
 
     def test_the_opened_bu_is_marked(self):
-        assert self._table(selected="Marionnaud").count("class='sel'") == 1
+        assert self._table(selected="Drogas").count("class='sel'") == 1
 
     def test_a_bu_name_from_the_plan_is_escaped(self):
-        runs = _runs(("<b>New</b> 1", {2: 3}))
+        runs = [martech.Run(1, "x", "<b>New</b> 1", {2: 3})]
         out = martech_tab._table_html(martech.summary(runs, STATUSES), "", True)
         assert "<b>New</b>" not in out and "&lt;b&gt;New&lt;/b&gt;" in out
 

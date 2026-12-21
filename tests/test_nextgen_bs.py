@@ -247,14 +247,16 @@ class TestEveryCountry:
         rows = ng.every_country_rows([_case(applies=["LV"], covered=["LV", "LT"])])
         assert _cats(rows) == {("C1", "LV"): "Automated", ("C1", "LT"): "Automated"}
 
-    def test_mrn_does_not_count_its_countries_twice(self):
-        both = ng.every_country_rows([_case(applies=["MRN", "MFR", "MCH"], covered=["MFR"])])
-        assert sorted(both["Country"]) == ["MCH", "MFR"]
-        alone = ng.every_country_rows([_case(applies=["MRN"], status="Not automated")])
-        assert list(alone["BU"]) == ["Marionnaud"]
+    def test_a_country_of_no_bu_here_is_no_row(self):
+        rows = ng.every_country_rows([_case(applies=["KVN", "XYZ"], covered=["XYZ"])])
+        assert rows["Country"].tolist() == ["KVN"]
 
-    def test_an_unknown_country_is_its_own_row_never_dropped(self):
-        assert ng.summary(ng.every_country_rows([_case(applies=["XYZ"])]))["BU"].tolist() == ["XYZ"]
+    def test_a_case_of_no_bu_here_is_set_aside_and_never_a_gap(self):
+        """It states its countries: it is not a case somebody forgot to fill in."""
+        away = _case(applies=["XYZ"], covered=["XYZ"])
+        assert ng.elsewhere(away)
+        assert not ng.elsewhere(_case(applies=["KVN", "XYZ"]))
+        assert not ng.elsewhere(_case(applies=[], covered=[]))       # no country: a gap
 
     def test_every_row_of_the_table_adds_up(self):
         cases = [_case("C1", applies=["KVN", "WTR", "SD"], covered=["KVN"]),
@@ -358,7 +360,7 @@ class TestPage:
         assert "stat-card" not in " ".join(m.value for m in at.markdown)
 
     def test_a_name_from_browserstack_is_escaped(self):
-        rows = ng.every_country_rows([_case(applies=["<B>X</B>"])])
+        rows = ng.every_country_rows([_case(applies=["KVN"])]).assign(BU="<B>X</B>")
         out = nextgen_bs_tab._table_html(ng.summary(rows))
         assert "<B>X</B>" not in out and "&lt;B&gt;" in out
 

@@ -72,7 +72,7 @@ class TestReleases:
     def test_the_stream_patterns_match_the_names_jira_uses(self):
         """Names read from Jira on 2026-09-28, one per project."""
         names = {"IPXL20": "IPXL_SAP_Release_2026Q3.2", "KRUIDVAT": "KV_SAP_Release_2026Q3.2",
-                 "MRN20": "MRN_SAP_Release_2026Q3.1", "TPS20": "TPS_SAP_Release_2026Q3.2",
+                 "TPS20": "TPS_SAP_Release_2026Q3.2",
                  "SD20": "SD_Release_2026Q3.Sep SAP", "EE20": "EE_SAP_Release_2026Q3.Sept"}
         import re
         for g in lk.GROUPS:

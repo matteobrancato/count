@@ -75,7 +75,7 @@ class TestTheStack:
             assert f'aria-label="{name}"' in out
 
     def test_the_mobile_app_gets_the_same_treatment(self):
-        df = pd.DataFrame([{"BU": "Marionnaud", "Scope": "Mobile App", "Total": 100, "Automated": 70,
+        df = pd.DataFrame([{"BU": "Drogas", "Scope": "Mobile App", "Total": 100, "Automated": 70,
                             "iOS": 40, "Android": 30, "Backlog": 3,
                             "Coverage %": 70.0, "Coverage excl. Partially %": 70.0}])
         out = bl._summary_table_html(df, ["Total", "Automated", "iOS", "Android", "Backlog"])

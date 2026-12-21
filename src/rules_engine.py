@@ -30,7 +30,6 @@ import pandas as pd
 from . import features
 from . import testrail_client as tr
 from .bu_rules import (
-    ALL_COUNTRY_TOKENS,
     ALL_RULES,
     PLAYWRIGHT_LABEL,
     PROD_SANITY_LABEL,
@@ -63,37 +62,20 @@ def _get_country_tokens(
 
     Supports any multi-select field by label:
       - "multi_countries"           → the standard field (default)
-      - "Country Validation"        → custom_country_validation         (MRN legacy)
-      - "Testim Country Coverage"   → custom_case_country_coverage_testim  (MRN TestIM)
-      - "Java Country Coverage"     → custom_country_coverage_automation
-                                    / custom_country_coverage             (MRN Java)
-      - "Playwright Country Coverage" → custom_playwright_country_coverage (MRN PW)
+      - "Testim Country Coverage"   → custom_case_country_coverage_testim
+      - "custom_country_coverage"   → Microservices' own (its label in TestRail
+                                      is "Java Country Coverage")
 
     *project_id* selects the correct per-project value map so that the same
     integer ID resolves to the right label in each suite.
     """
     # Try by label first; fall back to known system names for the named fields.
     meta = reg.field(field_label)
-    if not meta and field_label == "Country Validation":
-        meta = reg.field("custom_country_validation")
     if not meta and field_label == "Testim Country Coverage":
         meta = (
             reg.field("custom_case_country_coverage_testim")
             or reg.field("custom_case_testim_country_coverage")
         )
-    if not meta and field_label == "Java Country Coverage":
-        meta = (
-            reg.field("custom_country_coverage_automation")
-            or reg.field("custom_country_coverage")
-            or reg.field("country_coverage_automation")
-        )
-    if not meta and field_label == "Playwright Country Coverage":
-        # System name confirmed by the person who created the field, so this is
-        # the real one rather than a guess.  It stays as a SECOND chance behind
-        # the label lookup above for the same reason "Smaller NR" needed one: a
-        # field answers to its UI label and to its API system name, and betting
-        # the rule on exactly one of them is what silently empties it.
-        meta = reg.field("custom_playwright_country_coverage")
     if not meta:
         return []
     raw = case.get(meta.system_name)
@@ -374,7 +356,7 @@ def _rule_matches(
       4. multi_countries intersects countries_filter (if set)
     """
     # 1. Type — skip gracefully if type names can't be resolved (e.g. custom type fields
-    #    per BU like "Type WTR / Type MRN" used instead of the standard type_id).
+    #    per BU like "Type WTR" used instead of the standard type_id).
     if rule.type_filter:
         expected = {reg.type_id(t) for t in rule.type_filter} - {None}
         if expected and case.get("type_id") not in expected:
@@ -438,9 +420,9 @@ def _rule_matches(
             # counting it here would credit this BU with work it may not own.
             # Under-counting one ambiguous case is visible and fixable in
             # TestRail; over-counting it is neither.
-            foreign = {t for t in fallback
-                       if t in ALL_COUNTRY_TOKENS and t not in rule.countries_filter}
-            if not foreign:
+            # Any token that is not this BU's is somebody else's, whether or not the
+            # dashboard has a Business Unit for it.
+            if fallback <= set(rule.countries_filter):
                 tokens = fallback
         # Conditional tokens (e.g. ICI's LU counts only for Highest priority).
         prio = reg.priority_id_to_label.get(int(case.get("priority_id") or 0))
@@ -541,7 +523,7 @@ def _expand_rows(
 # ----------------------------------------------------------------- raw case row
 _ALL_STATUS_LABELS = [
     "Automation Status", "Automation Status KV SPR", "Automation Status TP",
-    "Automation Status ICI", "Automation Status MFR", "Automation Status MRN SPR",
+    "Automation Status ICI",
     "Automation Status SD", "Automation Status TPS", "Automation Status DRG",
     "Automation Status Testim Desktop", "Automation Status Testim Mobile View",
 ]
@@ -598,18 +580,12 @@ def _raw_case_row(
         "mapp_devices":   _mapp_devices_for(case, reg),   # iOS/Android for the MAPP baseline
         "multi_countries":  _get_multi_countries(case, reg, project_id),
         "country_coverage": _get_country_tokens(case, reg, "custom_country_coverage", project_id),
-        # The per-tool country fields.  Not used for matching — the matcher reads
-        # them straight off the case — but the Data-Quality panel needs them to
+        # The TestIM country field.  Not used for matching — the matcher reads
+        # it straight off the case — but the Data-Quality panel needs them to
         # explain WHY a row went Unknown: naming the field is useful, showing
         # what it actually holds is what lets a QA lead fix a batch in one pass.
         "testim_country_coverage": _get_country_tokens(
             case, reg, "Testim Country Coverage", project_id),
-        "java_country_coverage": _get_country_tokens(
-            case, reg, "Java Country Coverage", project_id),
-        "playwright_country_coverage": _get_country_tokens(
-            case, reg, "Playwright Country Coverage", project_id),
-        "country_validation": _get_country_tokens(
-            case, reg, "Country Validation", project_id),
         "labels":           case_labels,
         "automation_tool":  _get_automation_tool(case, reg),
         "prod_sanity":    _get_prod_sanity(case, reg, labels=case_labels),

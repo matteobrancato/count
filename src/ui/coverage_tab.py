@@ -820,7 +820,7 @@ _VIEW_BOTH  = "🔗 Production + Extended Sanity"
 _VIEW_OPTIONS = [_VIEW_REGR, _VIEW_SMOKE, _VIEW_PS, _VIEW_EXT, _VIEW_BOTH]
 # No sanity views on the Mobile App: its baseline is priority-based and has no
 # sanity population, and those three views showed the WHOLE baseline under a
-# sanity name (Marionnaud: 570 rows, 15.8%, on every one of them — 2026-11-10).
+# sanity name (one BU: 570 rows, 15.8%, on every one of them — 2026-11-10).
 # The Backlog offers the same runs (`backlog_tab.runs_for`).
 _VIEW_OPTIONS_MAPP = [_VIEW_REGR_MAPP, _VIEW_SMOKE]
 _VIEW_DEFAULT_INDEX = 0                                  # the baseline view

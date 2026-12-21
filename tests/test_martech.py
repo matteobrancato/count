@@ -35,8 +35,8 @@ def plan():
         _run(1, "KV NL", passed_count=2, blocked_count=5, untested_count=3, custom_status2_count=1),
         _run(2, "KV BE", blocked_count=4, untested_count=1),
         _run(3, "WTR", passed_count=1, custom_status4_count=2, custom_status1_count=6),
-        _run(4, "MFR", custom_status1_count=7),
-        _run(5, "MCH", custom_status1_count=3, passed_count=1),
+        _run(4, "DRG LT", custom_status1_count=7),
+        _run(5, "DRG LV", custom_status1_count=3, passed_count=1),
         _run(6, "Brand New 1", untested_count=4),
     )
 
@@ -72,21 +72,22 @@ class TestBuOfRun:
         ("IPXL NL", "ICI Paris XL"), ("IPXL BE", "ICI Paris XL"), ("KV NL", "Kruidvat"),
         ("WTR", "Watsons Turkey"), ("Trekpleister", "Trekpleister"), ("DRG LV", "Drogas"),
         ("SD", "Superdrug"), ("SV", "Savers"), ("TPS UK", "The Perfume Shop"),
-        ("MFR", "Marionnaud"), ("MHU", "Marionnaud"), ("mch", "Marionnaud"),
         ("tps ie", "The Perfume Shop"),
     ])
     def test_known_runs(self, run, bu):
         assert mt.bu_of_run(run) == bu
 
-    def test_an_unknown_run_is_its_own_row(self):
-        """A test is never dropped for want of a mapping."""
-        assert mt.bu_of_run("Brand New 1") == "Brand New 1"
-        assert mt.bu_of_run("") == ""
+    def test_a_run_of_no_bu_here_is_set_aside_not_lost(self, plan):
+        """It is in no figure, and the page says how many there are."""
+        assert mt.bu_of_run("Brand New 1") == mt.bu_of_run("") == ""
+        shown, others = mt.split_runs(mt.runs_in_plan(plan))
+        assert [r.name for r in others] == ["Brand New 1"] and len(shown) == 5
+        assert sum(r.total for r in shown) == 36 and sum(r.total for r in others) == 4
 
     def test_every_known_bu_is_listed(self):
         assert set(mt.KNOWN_BUS) == {"ICI Paris XL", "Kruidvat", "Trekpleister",
                                      "Watsons Turkey", "Drogas", "Superdrug", "Savers",
-                                     "The Perfume Shop", "Marionnaud"}
+                                     "The Perfume Shop"}
 
 
 # ── the table's numbers ──────────────────────────────────────────────────────
@@ -113,7 +114,7 @@ class TestSummary:
     def test_a_status_column_is_the_sum_of_that_status(self, plan):
         table = mt.summary(mt.runs_in_plan(plan), STATUSES).set_index("BU")
         assert table.loc["Kruidvat", "Blocked"] == 9
-        assert table.loc["Marionnaud", "On hold"] == 10
+        assert table.loc["Drogas", "On hold"] == 10
         # and the columns of the open statuses add up to the backlog
         status_cols = [c for c in table.columns if c in STATUSES.values()
                        and c not in ("Passed", "N/A", "Blocked", "On hold")]
@@ -147,9 +148,9 @@ class TestSummary:
         row = mt.summary(runs, gone).loc[0]
         assert row["Not Applicable"] == 0 and row["Backlog"] == 1    # kept in the backlog
 
-    def test_unknown_runs_get_a_row_of_their_own(self, plan):
-        bus = list(mt.summary(mt.runs_in_plan(plan), STATUSES)["BU"])
-        assert "Brand New 1" in bus
+    def test_every_row_of_the_table_is_a_bu_of_the_dashboard(self, plan):
+        shown, _others = mt.split_runs(mt.runs_in_plan(plan))
+        assert set(mt.summary(shown, STATUSES)["BU"]) <= set(mt.KNOWN_BUS)
 
     def test_rows_follow_the_order_given_then_alphabetically(self, plan):
         order = ["Watsons Turkey", "Kruidvat"]
@@ -191,14 +192,6 @@ class TestPlan3850:
         DRG LV|7,14,0,0,0,0,9,0,0,0
         SD|3,15,0,0,0,0,5,0,0,0
         SV|1,8,0,0,0,0,2,0,0,0
-        MFR|1,0,0,0,0,73,0,0,0,0
-        MCH|0,0,0,0,0,65,0,0,0,0
-        MAT|1,0,0,0,0,63,0,0,0,0
-        MCZ|0,0,0,0,0,49,0,0,0,0
-        MRO|0,0,0,0,0,28,0,0,0,0
-        MIT|0,0,0,0,0,27,0,0,0,0
-        MSK|0,0,0,0,0,28,0,0,0,0
-        MHU|0,0,0,0,0,30,0,0,0,0
         TPS UK|12,58,0,1,1,0,14,6,2,2
         TPS IE|10,59,0,3,1,0,13,6,2,2
     """
@@ -214,26 +207,25 @@ class TestPlan3850:
 
     def test_the_totals_are_the_plan_page_s(self, table):
         sums = table.drop(columns="Progress %").sum()
-        assert sums["Total"] == 1151
-        assert {k: int(sums[k]) for k in ("Merged", "Accepted fail", "Blocked", "On hold", "Retest",
+        assert sums["Total"] == 786
+        assert {k: int(sums[k]) for k in ("Merged", "Accepted fail", "Blocked", "Retest",
                                           "Failed", "Not Applicable", "In Progress", "Reviewed")} == {
-            "Merged": 113, "Accepted fail": 31, "Blocked": 385, "On hold": 363, "Retest": 19,
+            "Merged": 111, "Accepted fail": 31, "Blocked": 385, "Retest": 19,
             "Failed": 3, "Not Applicable": 192, "In Progress": 5, "Reviewed": 40}
 
-    def test_the_scope_is_the_weekly_report_s(self, table):
-        """"113 of 211 in-scope tests", week 50."""
-        assert table["In Scope"].sum() == 211 and table["Backlog"].sum() == 98
+    def test_the_scope(self, table):
+        assert table["In Scope"].sum() == 209 and table["Backlog"].sum() == 98
 
     def test_every_run_belongs_to_a_known_bu(self, table):
         assert set(table.index) == set(mt.KNOWN_BUS)
 
-    def test_a_bu_on_hold_never_shows_a_bare_hundred(self, table):
-        """Marionnaud: 2 merged of 2 in scope, 363 on hold."""
+    def test_a_small_scope_never_shows_a_bare_hundred(self, table):
+        """Superdrug: 3 merged of 3 in scope, 15 blocked."""
         from src.ui import martech_tab
-        assert tuple(table.loc["Marionnaud", ["In Scope", "Merged", "On hold", "Progress %"]]) == (
-            2, 2, 363, 100.0)
+        assert tuple(table.loc["Superdrug", ["In Scope", "Merged", "Blocked", "Progress %"]]) == (
+            3, 3, 15, 100.0)
         page = martech_tab._table_html(table.reset_index(), "", True)
-        assert "2 of 2 in scope" in page and ">363<" in page
+        assert "3 of 3 in scope" in page and ">15<" in page
 
 
 class TestOneBu:
@@ -245,14 +237,14 @@ class TestOneBu:
 
     def test_bu_figures_match_the_table_row(self, plan):
         runs = mt.runs_in_plan(plan)
-        row = mt.summary(runs, STATUSES).set_index("BU").loc["Marionnaud"]
-        figures = mt.bu_figures(runs, STATUSES, "Marionnaud")
+        row = mt.summary(runs, STATUSES).set_index("BU").loc["Drogas"]
+        figures = mt.bu_figures(runs, STATUSES, "Drogas")
         shown = ("Total", "In Scope", "Merged", "Backlog", "Not Applicable")
         assert {k: figures[k] for k in shown} == {k: int(row[k]) for k in shown}
         assert figures["Blocked / On hold"] == row["Blocked"] + row["On hold"]
 
     def test_open_statuses_of_a_bu_are_only_its_own(self, plan):
-        runs = [r for r in mt.runs_in_plan(plan) if r.bu == "Marionnaud"]
+        runs = [r for r in mt.runs_in_plan(plan) if r.bu == "Drogas"]
         assert mt.open_statuses(runs, STATUSES) == []
         assert mt.parked_statuses(runs, STATUSES) == [6]
 

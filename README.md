@@ -244,9 +244,7 @@ Automated, with no row counted twice.
 Playwright has no status field of its own: a Playwright case sets the generic
 `Automation Status` **and** carries the `playwright` label. On the BUs whose
 other rules don't read that generic field (Kruidvat, Trekpleister, Watsons Turkey,
-Watsons Ukraine) a dedicated rule gates on the label; Marionnaud reads the generic
-field for both of its frameworks and tells them apart by the `java` and
-`playwright` labels, each with its own country-coverage field. Every label gate
+Watsons Ukraine) a dedicated rule gates on the label. Every label gate
 fails *closed* — a case whose labels can't be resolved is rejected, not counted.
 
 **Production Sanity**

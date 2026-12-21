@@ -37,7 +37,7 @@ def website_rule():
 def microservices_rule():
     return SimpleNamespace(
         bu="Microservices", scope="next_gen", suite_id=9570,
-        countries_filter=["MCH"], country_labels={"MCH": "CH"},
+        countries_filter=["UA"], country_labels={"UA": "UA"},
         status_field_label="Automation Status",
             country_field_label="custom_country_coverage",
     )
@@ -84,7 +84,7 @@ class TestWebsiteBaseline:
 class TestMicroservicesApiDevice:
     def test_api_type_collapses_to_single_api_row(self, microservices_rule):
         raw = pd.DataFrame([_case(
-            suite_id=9570, type_label="API", country_coverage=["MCH"],
+            suite_id=9570, type_label="API", country_coverage=["UA"],
             labels=["big_regr_desktop", "big_regr_mobile"],
         )])
         out = bl._expand_baseline(raw, [microservices_rule])
@@ -93,7 +93,7 @@ class TestMicroservicesApiDevice:
     def test_non_api_type_keeps_label_devices(self, microservices_rule):
         """A Regression-type case in the microservices suite is NOT forced to API."""
         raw = pd.DataFrame([_case(
-            suite_id=9570, type_label="Regression", country_coverage=["MCH"],
+            suite_id=9570, type_label="Regression", country_coverage=["UA"],
             labels=["big_regr_desktop"],
         )])
         out = bl._expand_baseline(raw, [microservices_rule])
@@ -1118,8 +1118,8 @@ class TestUnknownRowsOfAutomatedCase:
     fall through to Unknown.  They are Partially Automated — the case IS
     automated, just not there.
 
-    Modelled on the real Marionnaud case: baseline RO/IT/CZ/SK/HU from
-    multi_countries, automated CZ/SK/HU from Java Country Coverage.
+    Modelled on a real case: five countries in the baseline, three of them in the
+    coverage field of its tool.
     """
 
     @staticmethod
@@ -1214,7 +1214,7 @@ class TestCoverageExcludingPartial:
         s = self._stats(["automated"] + ["backlog"] * 3)
         assert s["cov_ex_partial"] == pytest.approx(s["cov_total"])
 
-    def test_matches_the_marionnaud_numbers(self):
+    def test_on_a_real_bu_s_numbers(self):
         cats = (["automated"] * 3421 + ["backlog"] * 240
                 + ["partially_automated"] * 1419 + ["to_be_updated"] * 80
                 + ["not_applicable"] * 14 + ["unknown"] * 604)
@@ -1348,8 +1348,8 @@ class TestWtrTestimCountryFallback:
     returned no row for any of them.  Fourteen rows out of the count.
 
     WTR is the one BU where falling back to multi_countries is safe: it has a
-    single country, so a blank field cannot mean anything but TR.  Marionnaud
-    and ICI deliberately have no fallback, and must keep not having one."""
+    single country, so a blank field cannot mean anything but TR.  The others,
+    ICI first, deliberately have no fallback, and must keep not having one."""
 
     @staticmethod
     def _reg():
@@ -1400,6 +1400,13 @@ class TestWtrTestimCountryFallback:
         ok, _ = self._match([], ["WTR", "LT", "LV"])
         assert not ok
 
+    def test_a_country_of_no_bu_here_is_foreign_too(self):
+        """The dashboard not having a Business Unit for a country does not make the
+        script Turkey's: the test used to be "a token we know", and a BU taken off
+        the dashboard would have handed its cases over."""
+        ok, _ = self._match([], ["WTR", "SOMEWHERE ELSE"])
+        assert not ok
+
     def test_both_devices_get_the_fallback(self):
         rule = self._rule("WTR TESTIM MOBILE")
         assert rule.country_fallback_field_label == "multi_countries"
@@ -1408,7 +1415,7 @@ class TestWtrTestimCountryFallback:
         """Where a coverage field says WHICH of several countries a script
         covers, the baseline's list must never stand in for it."""
         for r in br.ALL_RULES:
-            if r.bu in ("Marionnaud", "ICI Paris XL", "The Perfume Shop",
+            if r.bu in ("ICI Paris XL", "The Perfume Shop",
                         "Kruidvat", "Trekpleister", "Drogas"):
                 assert r.country_fallback_field_label is None, r.name
 
@@ -1419,7 +1426,7 @@ class TestWtrTestimCountryFallback:
 
 
 class TestPlaywrightLabelGate:
-    """Four BUs (Kruidvat, Trekpleister, Marionnaud, Watsons) do NOT read the
+    """Four BUs (Kruidvat, Trekpleister and the two Watsons) do NOT read the
     generic "Automation Status" — their automation lives in BU-specific fields.
     A Playwright case, which is marked with that generic field plus the
     `playwright` label, therefore needs a rule of its own on those BUs, and that
@@ -1515,55 +1522,47 @@ class TestPlaywrightLabelGate:
         Playwright rule reading it can never produce an automated row without a
         baseline row to land on.
 
-        Marionnaud is the deliberate exception: its countries come from
-        per-framework coverage fields, which NARROW multi_countries rather than
-        replace it — the case is scoped to a country, the coverage field says
-        whether automation actually runs there.  A token present in the coverage
-        field but absent from multi_countries is therefore a data-entry error,
-        not a row: it has no baseline to attach to and Data Quality is where it
-        surfaces.  Spelled out per BU so that changing one is a decision, not a
-        side effect."""
+        Spelled out per BU so that changing one is a decision, not a side
+        effect."""
         assert {r.bu: r.country_field_label for r in br.ALL_RULES
                 if r.framework == "playwright"} == {
             "Kruidvat":     "multi_countries",
             "Trekpleister": "multi_countries",
             "Watsons Turkey":  "multi_countries",
             "Watsons Ukraine": "multi_countries",
-            "Marionnaud":   "Playwright Country Coverage",
         }
 
 
-class TestPlaywrightCountryCoverageResolves:
-    """The rule names the field by its UI label; TestRail may answer to either
-    that or to the system name it was created under
-    (`custom_playwright_country_coverage`).  Betting the rule on exactly one of
-    them is what silently emptied "Smaller NR", and an empty country field here
-    means every Marionnaud Playwright row quietly disappears."""
+class TestCountryFieldsResolve:
+    """A rule names a field by its UI label; TestRail may answer to either that or
+    to the system name it was created under.  Betting on exactly one of them is
+    what silently emptied "Smaller NR", and an empty country field means a BU's
+    rows quietly disappear."""
 
     @staticmethod
     def _reg(known_as: str):
         from src.field_resolver import FieldMeta, FieldRegistry, _norm
-        meta = FieldMeta(system_name="custom_playwright_country_coverage",
-                         label="Playwright Country Coverage", type_id=12,
-                         values_by_id={7: "MFR", 8: "MCH"}, ids_by_label={})
+        meta = FieldMeta(system_name="custom_case_country_coverage_testim",
+                         label="Testim Country Coverage", type_id=12,
+                         values_by_id={7: "LV", 8: "LT"}, ids_by_label={})
         reg = FieldRegistry()
         if known_as == "label":
-            reg.fields_by_label[_norm("Playwright Country Coverage")] = meta
+            reg.fields_by_label[_norm("Testim Country Coverage")] = meta
         else:
-            reg.fields_by_system["custom_playwright_country_coverage"] = meta
+            reg.fields_by_system["custom_case_country_coverage_testim"] = meta
         return reg
 
     @pytest.mark.parametrize("known_as", ["label", "system"])
     def test_the_tokens_come_back_either_way(self, known_as):
-        case = {"custom_playwright_country_coverage": [7, 8]}
+        case = {"custom_case_country_coverage_testim": [7, 8]}
         assert eng._get_country_tokens(
-            case, self._reg(known_as), "Playwright Country Coverage") == ["MFR", "MCH"]
+            case, self._reg(known_as), "Testim Country Coverage") == ["LV", "LT"]
 
     def test_an_unknown_field_yields_no_tokens_rather_than_raising(self):
         from src.field_resolver import FieldRegistry
         assert eng._get_country_tokens(
-            {"custom_playwright_country_coverage": [7]},
-            FieldRegistry(), "Playwright Country Coverage") == []
+            {"custom_case_country_coverage_testim": [7]},
+            FieldRegistry(), "Testim Country Coverage") == []
 
 
 class TestEveryBUIsWiredIntoEverySurface:
@@ -1664,52 +1663,6 @@ class TestWatsonsUkraineIsItsOwnBU:
     def test_turkey_kept_its_suite_and_code_through_the_rename(self):
         assert {r.suite_id for r in br.rules_for_bu("Watsons Turkey", "website")} == {7544}
         assert "WTR" in br.BU_ALIASES["Watsons Turkey"]
-
-
-class TestMarionnaudUnifiedStatusField:
-    """MRN folded its four per-country-group status fields into the shared
-    "Automation Status" (2026-08).  What used to separate the frameworks was a
-    field each; it is now a label each, with the countries each framework
-    actually covers read from its own coverage field.  TestIM was never used on
-    this BU."""
-
-    def _mrn(self):
-        return {r.framework: r for r in br.rules_for_bu("Marionnaud", "website")}
-
-    def test_the_two_frameworks_and_nothing_else(self):
-        assert set(self._mrn()) == {"java", "playwright"}
-
-    def test_both_read_the_one_unified_status_field(self):
-        for fw, rule in self._mrn().items():
-            assert rule.status_field_label == "Automation Status", fw
-
-    def test_the_label_is_the_only_thing_telling_them_apart(self):
-        mrn = self._mrn()
-        assert mrn["java"].labels_filter == [br.JAVA_LABEL]
-        assert mrn["playwright"].labels_filter == [br.PLAYWRIGHT_LABEL]
-        # Same field, same automated values: without the gate each rule would
-        # sweep in the other framework's cases wholesale.
-        assert mrn["java"].automated_values == mrn["playwright"].automated_values
-
-    def test_each_framework_reads_its_own_country_coverage(self):
-        mrn = self._mrn()
-        assert mrn["java"].country_field_label == "Java Country Coverage"
-        assert mrn["playwright"].country_field_label == "Playwright Country Coverage"
-
-    def test_no_country_fallback(self):
-        """The coverage field IS the statement of where automation runs.  A
-        fallback to multi_countries would report a country as automated on the
-        strength of the case merely being scoped to it."""
-        for fw, rule in self._mrn().items():
-            assert rule.country_fallback_field_label is None, fw
-
-    def test_both_cover_every_marionnaud_country(self):
-        """One field and one country source per framework means one rule per
-        framework — the MFR / SPR split went with the fields that caused it."""
-        mrn = self._mrn()
-        assert set(mrn["java"].countries_filter) == set(mrn["playwright"].countries_filter)
-        assert {mrn["java"].country_labels[t] for t in mrn["java"].countries_filter} == {
-            "FR", "CH", "AT", "RO", "IT", "CZ", "SK", "HU"}
 
 
 class TestToUpdateBeatsAutomated:
@@ -1824,10 +1777,10 @@ class TestCoverageExPartialInSummary:
         assert "incl. Partially <b style=" in self._html([("ICI", 5713, 4472, 318)])
 
     def test_the_second_figure_wears_its_own_verdict(self):
-        """Marionnaud leads in green without its partial gaps and is amber over
+        """A BU can lead in green without its partial gaps and be amber over
         everything it has to cover: in grey, that read as a footnote."""
         from src.ui.styles import COLORS, health_ink
-        html_ = self._html([("Marionnaud", 5518, 3709, 1241)])
+        html_ = self._html([("ICI", 5518, 3709, 1241)])
         assert ">86.7%<" in html_ and f"color:{health_ink(COLORS['success'])}" in html_
         second = html_[html_.index("cov-ex"):]
         assert f"color:{health_ink(COLORS['warning'])}'>67.2%" in second
@@ -1890,10 +1843,10 @@ class TestUnknownReasons:
 
     def test_automated_in_a_field_no_rule_reads(self, monkeypatch):
         """Trekpleister is decided by "Automation Status TP"; a value parked in
-        the MFR field is read by nobody here."""
+        Superdrug's field is read by nobody here."""
         out = self._wire(monkeypatch, "Trekpleister", {
             "case_id": 7, "title": "x", "url": "u",
-            "status_Automation Status MFR": "Automated",
+            "status_Automation Status SD": "Automated",
             "multi_countries": ["TP"], "labels": ["big_regr_desktop"]})
         assert out.iloc[0]["Reason"] == dq._R_WRONG_FIELD
         assert "Automation Status TP" in out.iloc[0]["Evidence"]
@@ -1909,28 +1862,16 @@ class TestUnknownReasons:
         assert "Testim Country Coverage" in out.iloc[0]["Evidence"]
 
     def test_country_field_covers_another_country(self, monkeypatch):
-        """The Marionnaud case: automated and labelled java, but Java Country
-        Coverage names CH while this row is France."""
-        out = self._wire(monkeypatch, "Marionnaud", {
+        """Automated on Testim, whose coverage field names BE while this row is NL."""
+        out = self._wire(monkeypatch, "ICI Paris XL", {
             "case_id": 4850869, "title": "eGiftcard", "url": "u",
-            "status_Automation Status": "Automated",
-            "java_country_coverage": ["MCH"],
-            "multi_countries": ["MFR", "MCH"],
-            "labels": ["big_regr_desktop", "java"]},
-            country="FR")
+            "status_Automation Status Testim Desktop": "Automated",
+            "testim_country_coverage": ["IPXL BE"],
+            "multi_countries": ["IPXL NL", "IPXL BE"],
+            "labels": ["big_regr_desktop"]},
+            country="NL")
         assert out.iloc[0]["Reason"] == dq._R_COUNTRY_MISS
-        assert "MCH" in out.iloc[0]["Evidence"]
-
-    def test_marionnaud_automated_without_its_framework_label(self, monkeypatch):
-        """The migration's own failure mode: the status field is filled but the
-        case never got a `java` or `playwright` label, so no rule claims it."""
-        out = self._wire(monkeypatch, "Marionnaud", {
-            "case_id": 4850870, "title": "Checkout", "url": "u",
-            "status_Automation Status": "Automated",
-            "java_country_coverage": ["MFR"],
-            "multi_countries": ["MFR"], "labels": ["big_regr_desktop"]},
-            country="FR")
-        assert out.iloc[0]["Reason"] == dq._R_MISSING_LABEL
+        assert "IPXL BE" in out.iloc[0]["Evidence"]
 
     def test_no_status_at_all(self, monkeypatch):
         out = self._wire(monkeypatch, "Kruidvat", {
@@ -2261,7 +2202,7 @@ class TestOutstandingTracksAreFixed:
         assert "</u><i>" in html_
 
     def test_shape_is_identical_with_a_four_figure_number(self):
-        """Marionnaud's 1,419 must not reshape the block.  Compares the TAG
+        """A figure like 1,419 must not reshape the block.  Compares the TAG
         sequence only: the verdict's colour and tooltip legitimately differ
         between a healthy backlog and an unhealthy one."""
         def _tags(df):
@@ -2728,7 +2669,7 @@ class TestRunMeanings:
 
 class TestCountryColumnBelongsToItsBu:
     """Country fields carry the tokens of every BU sharing the suite, so an ICI
-    row listed "IPXL NL, MRN, MFR" and read as if it counted for Marionnaud.
+    row listing "IPXL NL, WTR, LV" read as if it counted for the other two.
     The counts never did — a case with no token of this BU is dropped before
     expansion — but a column saying otherwise is worse than no column."""
 
@@ -2760,14 +2701,18 @@ class TestCountryColumnBelongsToItsBu:
         return bl._evidence_frame(exp, "website", "ICI Paris XL")
 
     def test_only_this_bus_tokens_are_shown_as_counted(self, monkeypatch):
-        ev = self._evidence(monkeypatch, ["IPXL NL", "MRN", "MFR"])
+        ev = self._evidence(monkeypatch, ["IPXL NL", "WTR", "LV"])
         assert ev.iloc[0]["Countries counted for this BU"] == "IPXL NL"
 
     def test_the_others_are_kept_but_named_as_others(self, monkeypatch):
         """Still visible — they explain the TestRail field — but never mistaken
         for something this BU is counted on."""
-        ev = self._evidence(monkeypatch, ["IPXL NL", "MRN", "MFR"])
-        assert ev.iloc[0]["Other BUs on this case"] == "MRN, MFR"
+        ev = self._evidence(monkeypatch, ["IPXL NL", "WTR", "LV"])
+        assert ev.iloc[0]["Other BUs on this case"] == "WTR, LV"
+
+    def test_a_code_of_no_bu_here_is_not_listed(self, monkeypatch):
+        ev = self._evidence(monkeypatch, ["IPXL NL", "SOMEWHERE ELSE"])
+        assert "Other BUs on this case" not in ev.columns
 
     def test_no_extra_column_when_the_case_is_this_bus_only(self, monkeypatch):
         ev = self._evidence(monkeypatch, ["IPXL NL", "IPXL BE"])
@@ -2801,16 +2746,13 @@ class TestCountryColumnBelongsToItsBu:
         counting, so it is not filtered: it is the field, and it has to match
         TestRail character for character to be reconcilable by hand."""
         ev = self._with_tool_fields(
-            monkeypatch, testim_country_coverage=["IPXL LU", "MRN"])
-        assert set(ev["Testim Country Coverage"]) == {"IPXL LU, MRN"}
+            monkeypatch, testim_country_coverage=["IPXL LU", "WTR"])
+        assert set(ev["Testim Country Coverage"]) == {"IPXL LU, WTR"}
 
     def test_a_tool_this_bu_never_uses_gets_no_column(self, monkeypatch):
         """An always-empty column claims a check that was never made."""
-        ev = self._with_tool_fields(monkeypatch,
-                                    testim_country_coverage=["IPXL NL"],
-                                    playwright_country_coverage=[])
-        assert "Testim Country Coverage" in ev.columns
-        assert "Playwright Country Coverage" not in ev.columns
+        ev = self._with_tool_fields(monkeypatch, testim_country_coverage=[])
+        assert "Testim Country Coverage" not in ev.columns
 
     def _lu_evidence(self, monkeypatch, priority):
         """ICI's real rule, LU included — the conditional token lives there."""
@@ -2858,7 +2800,7 @@ class TestCountryColumnBelongsToItsBu:
     def test_a_case_with_no_token_of_this_bu_produces_no_rows(self, monkeypatch):
         """The counting guarantee behind all of the above."""
         rule = self._rule()
-        assert bl._expand_baseline(self._raw(["MRN"]), [rule]).empty
+        assert bl._expand_baseline(self._raw(["WTR"]), [rule]).empty
 
 
 class TestRateLimitPolicy:

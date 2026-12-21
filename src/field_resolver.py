@@ -11,7 +11,7 @@ IMPORTANT – project-aware configs
 ----------------------------------
 The `multi_countries` (and a few other) fields have *per-project* configs: the same integer
 ID means different country tokens in different projects.  For example, ID=3 means "TP"
-(Trekpleister) in the KV/TKP project but "MRN" in other projects.
+(Trekpleister) in the KV/TKP project and another country in other projects.
 
 `FieldMeta` therefore stores every raw config alongside its context so callers can ask
 `field.values_for_project(project_id)` and get the correct label mapping for that suite.

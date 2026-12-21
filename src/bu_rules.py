@@ -24,12 +24,6 @@ AUTOMATED_VALUES = ("Automated", "Automated DEV", "Automated UAT", "Automated Pr
 # framework precedence can never disagree on its spelling.
 PLAYWRIGHT_LABEL = "playwright"
 
-# The TestRail label that marks a Java test.  Only Marionnaud needs it: it
-# folded its per-country status fields into the shared "Automation Status", so
-# the label is now the ONLY thing separating a Java case from a Playwright one
-# on the same field.  Elsewhere a dedicated status field still does that job.
-JAVA_LABEL = "java"
-
 # The TestRail label that puts a case in the Production Sanity baseline.
 # It replaced the "Test Automation PRD Run" checkbox, which no longer counts.
 PROD_SANITY_LABEL = "prod_sanity"
@@ -71,15 +65,6 @@ ALL_COUNTRY_TOKENS: dict[str, str] = {
     "KVBE": "BE", "KVN": "NL", "TP": "NL",
     # ICI Paris XL
     "IPXL NL": "NL", "IPXL BE": "BE", "IPXL LU": "LU",
-    # Marionnaud (bare + SPR variants both resolve to the same ISO code)
-    "MFR": "FR",
-    "MCH": "CH", "MCH_SPR": "CH",
-    "MAT": "AT", "MAT_SPR": "AT",
-    "MRO": "RO", "MRO_SPR": "RO",
-    "MIT": "IT", "MIT_SPR": "IT",
-    "MCZ": "CZ", "MCZ_SPR": "CZ",
-    "MSK": "SK", "MSK_SPR": "SK",
-    "MHU": "HU", "MHU_SPR": "HU",
     # Superdrug / Savers
     "SD": "GB", "SV": "GB",
     # The Perfume Shop
@@ -100,8 +85,8 @@ ALL_COUNTRY_TOKENS: dict[str, str] = {
 # the two had already drifted apart.
 #
 # An alias must name exactly ONE BU.  "EE" (Eastern Europe) was dropped for
-# that reason: it covers Drogas, Watsons Turkey and Marionnaud, and a hint that
-# maps one code to three BUs gives the model nothing to go on.  The singular
+# that reason: it covers more than one of them, and a hint that
+# maps one code to several BUs gives the model nothing to go on.  The singular
 # "Watson …" spellings are listed because that is how the team writes them.
 BU_ALIASES: dict[str, list[str]] = {
     "Superdrug":        ["SD"],
@@ -112,7 +97,6 @@ BU_ALIASES: dict[str, list[str]] = {
     "Watsons Turkey":   ["WTR", "Watson Turkey"],
     "Watsons Ukraine":  ["WTCUA", "UA", "Watson Ukraine"],
     "ICI Paris XL":     ["IPXL", "ICI"],
-    "Marionnaud":       ["MRN", "MFR"],
     "Drogas":           ["DRG", "DRO"],
     "Microservices":    ["NG", "NEXTGEN"],
 }
@@ -157,10 +141,10 @@ class Rule:
     priority_filter:     list[str]    = field(default_factory=list)
     type_filter:         list[str]    = field(default_factory=lambda: ["Regression"])
     # Field used to read country tokens — defaults to "multi_countries".
-    # Some BUs (e.g. MRN Java) use "Country Validation"; MRN TestIM uses "Testim Country Coverage".
+    # The TestIM rules read "Testim Country Coverage", Microservices its own field.
     country_field_label: str          = "multi_countries"
     # Optional fallback field: if the primary country field is empty for a case,
-    # try this field instead (e.g. MRN/NextGen TestIM: CC empty → use Country Validation).
+    # try this field instead (Watsons Turkey's TestIM rules only, see there).
     country_fallback_field_label: str | None = None
     # Optional label gate: the case must carry ALL of these TestRail labels.
     # Used by the Playwright rules, whose status field ("Automation Status") is
@@ -283,70 +267,6 @@ def build_rules() -> list[Rule]:
                           country_labels=IPXL_LABELS,
                           type_filter=[])
 
-    # ==================================================================== Marionnaud
-    # Marionnaud folded its four per-country-group status fields into the ONE
-    # shared "Automation Status" (2026-08).  What used to tell the frameworks
-    # apart — a field each — is now a LABEL each, and the countries each
-    # framework actually covers come from its own coverage field:
-    #
-    #   Java        → Automation Status + label `java`        + Java Country Coverage
-    #   Playwright  → Automation Status + label `playwright`  + Playwright Country Coverage
-    #
-    # TestIM was never used on this BU, so it has no rule here at all.
-    #
-    # The label gate is load-bearing and fails CLOSED: both rules read the same
-    # field with the same automated values, so without it every Java case would
-    # also match the Playwright rule and vice versa.
-    #
-    # The per-country-group split (MFR vs the seven SPR countries) is gone with
-    # the fields that caused it — one field and one country source per framework
-    # means one rule per framework, over the union of the tokens.
-    # Tokens MAT and MAT_SPR both map to "AT"; dedup on
-    # (case_id, country_label, device) ensures a case tagged with both counts once.
-    MRN_SUITE = 30784
-
-    # Bare and _SPR tokens both resolve to the same ISO code.
-    MRN_ALL_LABELS = {
-        "MFR": "FR",
-        "MCH": "CH", "MCH_SPR": "CH",
-        "MAT": "AT", "MAT_SPR": "AT",
-        "MRO": "RO", "MRO_SPR": "RO",
-        "MIT": "IT", "MIT_SPR": "IT",
-        "MCZ": "CZ", "MCZ_SPR": "CZ",
-        "MSK": "SK", "MSK_SPR": "SK",
-        "MHU": "HU", "MHU_SPR": "HU",
-    }
-    MRN_TOKENS = list(MRN_ALL_LABELS)
-
-    # No `country_fallback_field_label` on either rule.  The coverage field IS
-    # the statement of which countries the automation covers; falling back to
-    # `multi_countries` would let the baseline's country list stand in for it
-    # and report a country as automated on the strength of the case merely
-    # being scoped to it.
-    rules.append(Rule(
-        name="MRN JAVA", bu="Marionnaud", scope="website", framework="java",
-        suite_id=MRN_SUITE,
-        status_field_label="Automation Status",
-        automated_values=list(AUTOMATED_VALUES),
-        countries_filter=MRN_TOKENS,
-        country_labels=dict(MRN_ALL_LABELS),
-        labels_filter=[JAVA_LABEL],
-        type_filter=[],
-        country_field_label="Java Country Coverage",
-    ))
-
-    rules.append(Rule(
-        name="MRN PLAYWRIGHT", bu="Marionnaud", scope="website", framework="playwright",
-        suite_id=MRN_SUITE,
-        status_field_label="Automation Status",
-        automated_values=list(AUTOMATED_VALUES),
-        countries_filter=MRN_TOKENS,
-        country_labels=dict(MRN_ALL_LABELS),
-        labels_filter=[PLAYWRIGHT_LABEL],
-        type_filter=[],
-        country_field_label="Playwright Country Coverage",
-    ))
-
     # ==================================================================== Superdrug
     # Slide label: "GB"
     SD_SUITE = 9422
@@ -414,7 +334,7 @@ def build_rules() -> list[Rule]:
     WTR_LABELS = {"WTR": "TR", "WTR_SPR": "TR"}
     # Fallback to `multi_countries` when Testim Country Coverage is EMPTY —
     # the one BU where that is safe, and the opposite of the call made for
-    # Marionnaud and ICI.  There the coverage field states WHICH of several
+    # ICI.  There the coverage field states WHICH of several
     # countries a script covers, and letting the baseline's list stand in for
     # it would report countries nobody verified.  Watsons Turkey has ONE
     # country: an empty field cannot mean anything but TR.  Reconciling the
@@ -493,7 +413,6 @@ def build_rules() -> list[Rule]:
         "ICI Paris XL":      1478,
         "The Perfume Shop":  27553,
         "Superdrug / Savers": 10029,
-        "Marionnaud":        8470,
         "Watsons Ukraine":   39695,
         "Kruidvat":          20995,
     }
@@ -507,29 +426,24 @@ def build_rules() -> list[Rule]:
             # Every Type, like the baseline.  The Mobile App baseline admits a
             # case by its priority and reads its status whatever its Type, but
             # these rules kept the Rule default (Regression only): the Overview,
-            # which reads them, showed Marionnaud 0 automated where the Backlog
-            # showed 90, and Watsons Turkey 4 where it showed 6 (2026-11-10).
+            # which reads them, showed Watsons Turkey 4 automated where the
+            # Backlog showed 6 (2026-11-10).
             # The same fix ICI, TPS and Trekpleister's website rules already had.
             type_filter=[],
         ))
 
     # ================================================================ Playwright
     # A Playwright case is marked with "Automation Status" = automated plus the
-    # `playwright` label.  Six BUs already have a rule reading that field, so
+    # `playwright` label.  Five BUs already have a rule reading that field, so
     # their Playwright cases land in the automated set on their own and
     # `rules_engine._apply_framework_precedence` relabels them from the label.
     #
-    # These three do NOT read it — their automation lives in BU-specific fields
+    # These four do NOT read it — their automation lives in BU-specific fields
     # (KV SPR / TP / the Testim pair) — so without a rule of their own a clean
     # Playwright case would be classified UNKNOWN: not automated, and not
     # backlog either, because the status looks automated.  Today those BUs only
     # show Playwright rows where the OLD Testim status was left behind, which
     # means the numbers would collapse the moment anyone cleaned it up.
-    #
-    # Marionnaud used to be the fourth entry here.  It now declares its own
-    # Playwright rule above, because it is the only BU whose Playwright
-    # countries come from a dedicated coverage field rather than from
-    # `multi_countries`.
     #
     # The label gate is what makes this safe: without it the rule would also
     # sweep in legacy cases whose generic field is filled but whose automation
@@ -574,7 +488,6 @@ MAPP_MARKETS: dict[str, tuple[str, ...]] = {
     "ICI Paris XL":       ("IPXL NL", "IPXL BE"),
     "The Perfume Shop":   ("TPS GB", "TPS IRE"),
     "Superdrug / Savers": ("SD", "SV"),
-    "Marionnaud":         ("MFR", "MIT", "MAT"),
 }
 
 

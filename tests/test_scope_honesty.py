@@ -7,11 +7,11 @@ Found on the live app on 2026-11-10, none of them caught by a test:
 - Mobile App on Production Sanity / Extended did the same, its sanity runs
   never having been built;
 - the Coverage tab's Mobile App sanity views showed the whole baseline under a
-  sanity name (Marionnaud: 570 rows, 15.8%, on all three);
+  sanity name (one BU: 570 rows, 15.8%, on all three);
 - the sentence under the run picker told a Mobile App reader the baseline is
   the big_regr labels, which it is not;
-- the Overview counted Marionnaud's Mobile App automation as 0 where the
-  Backlog counted 90: the mobile rules kept a Regression-only type filter the
+- the Overview counted Watsons Turkey's Mobile App automation as 4 where the
+  Backlog counted 6: the mobile rules kept a Regression-only type filter the
   baseline does not have.
 """
 from __future__ import annotations
@@ -80,7 +80,7 @@ class TestTheMobileAppOffersOnlyWhatItDefines:
     def test_the_expansion_refuses_a_sanity_label_on_the_mobile_app(self):
         """Asked for a sanity population it has no notion of, the MAPP
         expansion returned the whole baseline under the sanity's name."""
-        rules = [r for r in br.ALL_RULES if r.scope == "mobile_app" and r.bu == "Marionnaud"]
+        rules = [r for r in br.ALL_RULES if r.scope == "mobile_app" and r.bu == "Drogas"]
         nd = pd.DataFrame([{"case_id": 1, "priority_label": "High", "deprecated": False,
                             "section_path": "A", "labels": ["prod_sanity"],
                             "status_Automation Status": "Automated"}])

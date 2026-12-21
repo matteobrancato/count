@@ -60,6 +60,7 @@ import streamlit as st
 from .. import automation_save, freshness, jira_client
 from .. import testrail_client as tr
 from ..bu_rules import (
+    ALL_COUNTRY_TOKENS,
     ALL_RULES,
     AUTOMATED_VALUES,
     EXT_PROD_SANITY_LABEL,
@@ -182,12 +183,10 @@ def _has_label(raw: pd.DataFrame, label: str) -> pd.Series:
         lambda ls: isinstance(ls, list) and any(str(x).strip().lower() == want for x in ls))
 
 COUNTRY_NAMES: dict[str, str] = {
-    "AT": "Austria",    "BE": "Belgium",     "CH": "Switzerland",
-    "CZ": "Czech Rep.", "FR": "France",      "GB": "United Kingdom",
-    "HU": "Hungary",    "IE": "Ireland",     "IT": "Italy",
-    "LT": "Lithuania",  "LU": "Luxembourg",  "LV": "Latvia",
-    "NL": "Netherlands","RO": "Romania",     "SK": "Slovakia",
-    "TR": "Turkey",     "UA": "Ukraine",     "UK": "United Kingdom",
+    "BE": "Belgium",    "GB": "United Kingdom", "IE": "Ireland",
+    "LT": "Lithuania",  "LU": "Luxembourg",     "LV": "Latvia",
+    "NL": "Netherlands", "TR": "Turkey",        "UA": "Ukraine",
+    "UK": "United Kingdom",
 }
 
 
@@ -656,7 +655,7 @@ def _classify_expanded(expanded: pd.DataFrame, auto: pd.DataFrame) -> pd.DataFra
 
         # ── "To be updated" beats "Automated" ────────────────────────────────
         # The two answer different questions and are written by different
-        # people: the tool fields (Testim, KV SPR, MRN SPR, Playwright…) say
+        # people: the tool fields (Testim, KV SPR, Playwright…) say
         # whether a script exists, and the manual QAs write "To be updated"
         # when the test itself has changed.  A script that no longer matches
         # its test is work to do, not coverage — so the flag wins, whichever
@@ -1376,11 +1375,10 @@ def _evidence_frame(expanded: pd.DataFrame, scope: str,
     if expanded is None or expanded.empty:
         return pd.DataFrame()
 
-    # The PER-TOOL country fields belong here, and their absence was the single
+    # The TestIM country field belongs here, and its absence was the single
     # biggest blind spot in this export.  A row is automated only once a rule
-    # can attribute it to a country, and each tool reads its OWN field —
-    # TestIM "Testim Country Coverage", Marionnaud's Java and Playwright their
-    # own — while the export showed only `multi_countries` (which no TestIM
+    # can attribute it to a country, and TestIM reads its OWN field —
+    # "Testim Country Coverage" — while the export showed only `multi_countries` (which no TestIM
     # rule reads) and `custom_country_coverage` (which only Microservices
     # does).  So the one field that decided the row was the one field nobody
     # could see: reviewing ICI, sixty-six cases read "Automated UAT" next to a
@@ -1388,8 +1386,7 @@ def _evidence_frame(expanded: pd.DataFrame, scope: str,
     base_cols = ["case_id", "title", "url", "section_path", "priority_label",
                  "type_label", "device", "automation_tool", "labels",
                  "multi_countries", "country_coverage",
-                 "testim_country_coverage", "java_country_coverage",
-                 "playwright_country_coverage"]
+                 "testim_country_coverage"]
     # A failure raises (see `_tile_evidence`): rows without the fields they were
     # decided by would be a file that explains nothing, cached for the day.
     raw, _auto, _rules = _load_scope(scope)         # cache hit, no TestRail call
@@ -1434,8 +1431,8 @@ def _evidence_frame(expanded: pd.DataFrame, scope: str,
                               "automation_tool": "Automation Tool"})
     out = out.rename(columns={c: c[len("status_"):]
                               for c in out.columns if c.startswith("status_")})
-    # Country fields carry the tokens of EVERY BU sharing the suite, so an ICI
-    # row showed "IPXL NL, MRN, MFR" and read as if it counted for Marionnaud.
+    # Country fields carry the tokens of EVERY BU sharing the suite, so a Drogas
+    # row showed "LV, WTR" and read as if it counted for Watsons Turkey.
     # The counts never did — a case with no token of this BU is dropped before
     # expansion — but a column that says otherwise is worse than no column.
     # Split it: what counted for this BU, and what belongs to the others.
@@ -1453,7 +1450,8 @@ def _evidence_frame(expanded: pd.DataFrame, scope: str,
         # says "counted"; it must list only what was.
         mine = [t for t in filter_conditional_tokens(toks, prio)
                 if t in bu_tokens]
-        other = [t for t in toks if t not in bu_tokens]
+        # Only the BUs of this dashboard: a code nobody here can look up is noise.
+        other = [t for t in toks if t in ALL_COUNTRY_TOKENS and t not in bu_tokens]
         return ", ".join(mine), ", ".join(other)
 
     if "multi_countries" in out.columns and bu_tokens:
@@ -1465,11 +1463,7 @@ def _evidence_frame(expanded: pd.DataFrame, scope: str,
         other = [o for _, o in split]
         if any(other):
             out["Other BUs on this case"] = other
-    _TOOL_COUNTRY = {
-        "testim_country_coverage":     "Testim Country Coverage",
-        "java_country_coverage":       "Java Country Coverage",
-        "playwright_country_coverage": "Playwright Country Coverage",
-    }
+    _TOOL_COUNTRY = {"testim_country_coverage": "Testim Country Coverage"}
     for col in ("labels", "multi_countries", "country_coverage",
                 *_TOOL_COUNTRY):
         if col in out.columns:
@@ -2218,8 +2212,8 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
         # hovers for.  The words mirror the header ("excl. Partially").
         ex_html = ""
         if abs(real - cov) >= 0.05:
-            # In its own health colour: Marionnaud leads in green at 86.7% and is
-            # at 67.2% over everything it has to cover, an amber figure that grey
+            # In its own health colour: a BU can lead in green at 86.7% and be at
+            # 67.2% over everything it has to cover, an amber figure that grey
             # small print let pass as a footnote to a green one.
             ink = health_ink(coverage_health(real)[1])
             ex_html = (

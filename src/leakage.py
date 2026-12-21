@@ -24,8 +24,8 @@ only those created from the release's UAT start date — a date from the
 release calendar that Jira does not hold (KV_SAP_Release_2026Q2.1 has 18
 Defects in Jira and 0 in the report).  The previous release's date stands in
 for it, as Matteo's own description of the process has it: it reproduced
-Delivery's Defect count on 6 of 8 Q2 releases (KV_SAP_Release_2026Q2.1 +1,
-MRN_SAP_Release_2026Q2.1 −2, where UAT started before the previous release).
+Delivery's Defect count on 6 of 8 Q2 releases (KV_SAP_Release_2026Q2.1 +1:
+a UAT can start before the previous release).
 EE_SAP_Release_2026Q2.Apr: 77 Bugs + 12 Defects, 12 leaked, 6 High/Highest —
 13.5%, identical to the report.  Incidents are edited after a report is sent
 (EE20-42100's root cause changed on 2026-09-18), so a figure recounted today
@@ -102,8 +102,6 @@ GROUPS: tuple[Group, ...] = (
           r"^IPXL_SAP_Release_\d{4}Q\d\.\d+$"),
     Group("Kruidvat", "KRUIDVAT", ("Kruidvat",),
           r"^KV_SAP_Release_\d{4}Q\d\.\d+$"),
-    Group("Marionnaud", "MRN20", ("Marionnaud",),
-          r"^MRN_SAP_Release_\d{4}Q\d\.\d+$"),
     Group("The Perfume Shop", "TPS20", ("The Perfume Shop",),
           r"^TPS_SAP_Release_\d{4}Q\d\.\d+$"),
     Group("Superdrug & Savers", "SD20", ("Superdrug", "Savers", "Superdrug / Savers"),

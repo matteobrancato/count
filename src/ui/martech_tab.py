@@ -29,13 +29,12 @@ logger = logging.getLogger(__name__)
 _LEGEND = ("**Passed** = merged · **Retest** = approved, ready to automate · "
            "**Accepted fail** = PR raised · **Reviewed** = fixed by MQA, to be approved · "
            "**Failed** = query raised to MQA · **N/A** = not applicable. "
-           "**Blocked** (no access) and **On hold** "
-           "(Marionnaud) are not part of the backlog.")
+           "**Blocked** (no access) and **On hold** are not part of the backlog.")
 
 
 def _load():
-    """(read data, statuses, runs), or None after saying why there is nothing to
-    show.  A failure is shown, never turned into zeros — a backlog of 0 would be
+    """(read data, statuses, the runs of this dashboard's BUs, the other runs), or
+    None after saying why there is nothing to show.  A failure is shown, never turned into zeros — a backlog of 0 would be
     a figure that lies."""
     try:
         with st.spinner("Reading the Martech backlog from TestRail…"):
@@ -47,11 +46,11 @@ def _load():
         st.error(f"Martech could not be read: {exc}")
         return None
     freshness.note_read("martech", data["read_at"])
-    runs = martech.runs_in_plan(data["plan"])
+    runs, others = martech.split_runs(martech.runs_in_plan(data["plan"]))
     if not runs:
-        st.info("The Martech plan has no run yet.")
+        st.info("The Martech plan has no run yet for a Business Unit of this dashboard.")
         return None
-    return data, statuses, runs
+    return data, statuses, runs, others
 
 
 def _link(url: str, text: str) -> str:
@@ -69,8 +68,8 @@ def _progress_cell(figures: dict[str, int], pct: float) -> str:
             f'<div class="cov-fill" style="width:{min(pct, 100):.0f}%;'
             f'background:{COLORS["brand"]}"></div></div>'
             f'<span class="cov-val" style="color:{COLORS["ink"]}">{pct:.1f}%</span>'
-            # The base, always: Marionnaud's 2 merged of 2 in scope is 100% with
-            # 363 tests on hold, and a bare 100% would say it is finished.
+            # The base, always: Superdrug's 3 merged of 3 in scope is 100% with 15
+            # tests blocked, and a bare 100% would say it is finished.
             f'</div><span class="cov-ex">{figures["Merged"]:,} of '
             f'{figures["In Scope"]:,} in scope</span></td>')
 
@@ -117,7 +116,7 @@ def render(*, picked: str | None = None) -> None:
     loaded = _load()
     if loaded is None:
         return
-    data, statuses, runs = loaded
+    data, statuses, runs, others = loaded
     summary = martech.summary(runs, statuses, order=global_filter.bus_for_scope(scope))
 
     total, scoped = int(summary["Total"].sum()), int(summary["In Scope"].sum())
@@ -130,7 +129,7 @@ def render(*, picked: str | None = None) -> None:
                               horizontal_alignment="right", gap="small"):
         st.markdown(
             f'<span style="font-size:12px;color:{COLORS["muted"]};white-space:nowrap">'
-            f'{scoped:,} in scope of {total:,} tests in {len(runs)} runs</span>',
+            f'{scoped:,} in scope of {total:,} tests in {len(runs)} {"run" if len(runs) == 1 else "runs"}</span>',
             unsafe_allow_html=True)
         st.download_button(
             "⬇ CSV", summary.to_csv(index=False).encode("utf-8"),
@@ -139,10 +138,17 @@ def render(*, picked: str | None = None) -> None:
     st.markdown(_table_html(summary, global_filter.opened(scope), True),
                 unsafe_allow_html=True)
     plan = data["plan"]
+    left_out = ""
+    if others:
+        noun = "run" if len(others) == 1 else "runs"
+        left_out = (f" {len(others)} more {noun} of the plan "
+                    f"({sum(r.total for r in others):,} tests) "
+                    f"{'is' if len(others) == 1 else 'are'} of no Business Unit on this "
+                    f"dashboard, and not counted here.")
     st.markdown(
         f'<span style="font-size:12px;color:{COLORS["muted"]}">Read from the plan '
         f'{_link(martech.plan_url(data["base_url"]), str(plan.get("name") or "plan"))}'
-        f' — there is no label or field behind these numbers, only the plan.</span>',
+        f' — there is no label or field behind these numbers, only the plan.{left_out}</span>',
         unsafe_allow_html=True)
     st.caption(_LEGEND)
     if picked:
@@ -165,7 +171,7 @@ def render_bu(bu: str) -> None:
     loaded = _load()
     if loaded is None:
         return
-    data, statuses, runs = loaded
+    data, statuses, runs, _others = loaded
     mine = [r for r in runs if r.bu == bu]
     if not mine:
         st.info(f"No run of **{bu}** is in the plan.")

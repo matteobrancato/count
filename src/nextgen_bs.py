@@ -415,27 +415,31 @@ _BU_OF_TOKEN = {
     "WTR": "Watsons Turkey", "WTR_SPR": "Watsons Turkey", "UA": "Watsons Ukraine",
     "LV": "Drogas", "LT": "Drogas", "RU": "Drogas", "SD": "Superdrug", "SV": "Savers",
     "TPS UK": "The Perfume Shop", "TPS IE": "The Perfume Shop",
-    **dict.fromkeys(("MRN", "MFR", "MCH", "MAT", "MCZ", "MRO", "MIT", "MSK", "MHU"),
-                    "Marionnaud"),
 }
 
 
 def bu_of(token: str) -> str:
-    """The Business Unit of a country token.  One this module does not know is its
-    own row: a country is never dropped for want of a mapping."""
-    return _BU_OF_TOKEN.get(token, _BU_OF_TOKEN.get(token.removesuffix("_SPR"), token))
+    """The Business Unit of a country token, or "" when it is of none on this
+    dashboard."""
+    return _BU_OF_TOKEN.get(token, _BU_OF_TOKEN.get(token.removesuffix("_SPR"), ""))
+
+
+def _every_token(case: Case) -> list[str]:
+    """Every country *case* is about: where it applies, plus where it is automated
+    (a script that runs in a country nobody ticked is still a script)."""
+    return list(dict.fromkeys(case.applies + case.covered))
 
 
 def _countries(case: Case) -> list[str]:
-    """Every country *case* is about: where it applies, plus where it is automated
-    (a script that runs in a country nobody ticked is still a script).
+    """Those of the dashboard's Business Units."""
+    return [t for t in _every_token(case) if bu_of(t)]
 
-    "MRN" names Marionnaud as a whole; next to its countries (MFR, MCH, …) it would
-    count them twice, so it stands only when no Marionnaud country is given."""
-    tokens = list(dict.fromkeys(case.applies + case.covered))
-    if "MRN" in tokens and any(t != "MRN" and bu_of(t) == "Marionnaud" for t in tokens):
-        tokens.remove("MRN")
-    return tokens
+
+def elsewhere(case: Case) -> bool:
+    """Whether every country *case* states is of no Business Unit on this
+    dashboard.  Such a case is in no figure and in no list of things to complete;
+    the page says how many there are.  A case that states none is not one of them."""
+    return bool(_every_token(case)) and not _countries(case)
 
 
 def every_country_rows(cases: list[Case]) -> pd.DataFrame:

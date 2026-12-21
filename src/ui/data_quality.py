@@ -39,7 +39,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from ..bu_rules import ALL_RULES
+from ..bu_rules import ALL_COUNTRY_TOKENS, ALL_RULES
 from ..freshness import DAY_TTL, computed_cache
 from .styles import section_title
 
@@ -54,6 +54,11 @@ _SUSPICIOUS_AREA_RE = re.compile(
 
 def _tokens(mc) -> set[str]:
     return set(mc) if isinstance(mc, list) else set()
+
+
+def _in_regression(labels) -> bool:
+    return isinstance(labels, list) and ("big_regr_desktop" in labels
+                                         or "big_regr_mobile" in labels)
 
 
 @computed_cache(ttl=DAY_TTL, show_spinner=False)
@@ -84,7 +89,7 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
     in_dead_area = (raw["section_path"].fillna("").str.contains(_SUSPICIOUS_AREA_RE)
                     if "section_path" in raw.columns
                     else pd.Series(False, index=raw.index))
-    no_token_rows, orphan_rows = [], []
+    no_token_rows, orphan_rows, elsewhere = [], [], 0
     if not raw.empty and has_cols:
         for sid, all_toks in suite_tokens.items():
             if not all_toks:
@@ -95,6 +100,12 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
             # `toks=all_toks` binds the loop variable at definition time.
             unmatched = sub[~sub[country_col].apply(
                 lambda mc, toks=all_toks: bool(_tokens(mc) & toks))]
+            # A case whose every country is of no BU of this dashboard is not one to
+            # fix: it is counted for the panel, never listed as a mistake.
+            away = unmatched[country_col].apply(
+                lambda mc: bool(_tokens(mc)) and not _tokens(mc) & set(ALL_COUNTRY_TOKENS))
+            elsewhere += int((away & unmatched["labels"].apply(_in_regression)).sum())
+            unmatched = unmatched[~away]
             bus_lbl = " / ".join(sorted(suite_bus.get(sid, set())))
             # to_dict("records") instead of iterrows: shared suites can have
             # thousands of unmatched rows, and iterrows is ~100× slower.
@@ -110,11 +121,10 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
                                        or "(empty)",
                     "url":             row.get("url", ""),
                 }
-                is_baseline = isinstance(labels, list) and (
-                    "big_regr_desktop" in labels or "big_regr_mobile" in labels)
-                (no_token_rows if is_baseline else orphan_rows).append(rec)
+                (no_token_rows if _in_regression(labels) else orphan_rows).append(rec)
     out["baseline_no_token"] = pd.DataFrame(no_token_rows)
     out["orphan_cases"]      = pd.DataFrame(orphan_rows)
+    out["elsewhere"]         = pd.DataFrame([{"cases": elsewhere}] if elsewhere else [])
 
     # Suspicious areas still holding active cases.
     area_rows = []
@@ -243,9 +253,6 @@ _COUNTRY_COL = {
     "multi_countries":          "multi_countries",
     "custom_country_coverage":  "country_coverage",
     "Testim Country Coverage":  "testim_country_coverage",
-    "Java Country Coverage":    "java_country_coverage",
-    "Playwright Country Coverage": "playwright_country_coverage",
-    "Country Validation":       "country_validation",
 }
 
 
@@ -346,10 +353,6 @@ def _unknown_detail(bu: str, scope: str) -> pd.DataFrame:
             "Labels": ", ".join(_tok_list(case.get("labels"))),
             "multi_countries": ", ".join(_tok_list(case.get("multi_countries"))),
             "Testim Country Coverage": ", ".join(_tok_list(case.get("testim_country_coverage"))),
-            "Java Country Coverage": ", ".join(_tok_list(case.get("java_country_coverage"))),
-            "Playwright Country Coverage": ", ".join(
-                _tok_list(case.get("playwright_country_coverage"))),
-            "Country Validation": ", ".join(_tok_list(case.get("country_validation"))),
             **{k: v for k, v in filled.items()},
             "TestRail Link": case.get("url", ""),
         })
@@ -545,6 +548,10 @@ def render_body(scope: str = "website") -> None:
     section_title(f"Changing a figure on this page · {n:,}" if n
                   else "Nothing changes a figure on this page", top=0)
     show(_AFFECTS_FIGURES)
+    if not (away := data.get("elsewhere", pd.DataFrame())).empty:
+        st.caption(f"{int(away['cases'].iloc[0]):,} more regression cases of these suites are "
+                   f"only for countries of no Business Unit on this dashboard: not counted, "
+                   f"and nothing to fix.")
     if any(not data.get(k, pd.DataFrame()).empty for k, _t, _d in _HYGIENE):
         section_title("Hygiene, with no effect on the figures", top=10)
         show(_HYGIENE)

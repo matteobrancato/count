@@ -75,7 +75,8 @@ case to automate there, so a row here is a test (case × country), with no devic
 The plan itself says what its statuses mean: Passed = merged, Retest = approved and
 ready to automate, Accepted fail = PR raised, Reviewed = fixed by MQA and to be
 approved, Failed = query raised to MQA, N/A = not applicable; **Blocked** (no access)
-and **On hold** (Marionnaud) are not part of the backlog. *In scope* is the total
+and **On hold** are not part of the backlog, and neither are the runs of the plan that
+belong to no Business Unit of this dashboard: the page says how many there are. *In scope* is the total
 minus Blocked, On hold and N/A; *Merged* is **Passed**; *Backlog* is the rest of what
 is in scope. *Progress* is merged ÷ in scope: the share of a backlog, **not a
 coverage**, so it is never compared with the 80% target. Martech is not in the Overview.
@@ -172,10 +173,9 @@ attributed to the **newest** framework that covers it — the percentages add up
 to 100% and no row is counted twice. A Playwright test carries "Automation
 Status" = automated **plus** the `playwright` label; Testim and Java have their
 own status fields per BU. On Kruidvat, Trekpleister, Watsons Turkey and Watsons Ukraine
-the generic field counts only on a case carrying the `playwright` label, and on
-Marionnaud only with the `playwright` or the `java` one: the label is what tells
-such a case from an older one with the same field filled, so a case missing it is
-not counted. Mobile App uses its own tooling (the "Automation MAPP Tool"
+the generic field counts only on a case carrying the `playwright` label: it is what
+tells such a case from an older one with the same field filled, so a case missing it
+is not counted. Mobile App uses its own tooling (the "Automation MAPP Tool"
 field).
 
 **Which countries a Testim script covers** — read from "Testim Country

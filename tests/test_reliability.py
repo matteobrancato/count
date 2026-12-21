@@ -226,6 +226,26 @@ class TestWhatTheDateSays:
         assert data["unknown_rows"]["bu"].tolist() == ["Savers"]   # not the other scope's
         assert dq._affecting(data) == 1 + 1 + 1                    # case 2, case 4, one Unknown row
 
+    def test_a_case_for_no_bu_here_is_counted_not_listed_as_a_mistake(self, monkeypatch):
+        """Its country is filled in; the dashboard has no Business Unit for it."""
+        import types
+
+        from src.ui import data_quality as dq
+        rule = types.SimpleNamespace(suite_id=1, bu="Savers", scope="website",
+                                     countries_filter=["SV"], status_field_label="S",
+                                     country_field_label="multi_countries")
+        base = {"title": "t", "suite_id": 1, "labels": ["big_regr_desktop"],
+                "section_path": "A", "url": ""}
+        raw = pd.DataFrame([{**base, "case_id": 1, "multi_countries": ["XYZ"]},
+                            {**base, "case_id": 2, "multi_countries": []},
+                            {**base, "case_id": 3, "multi_countries": ["XYZ", "SD"]}])
+        monkeypatch.setattr(bl, "_load_scope", lambda scope: (raw, pd.DataFrame(), [rule]))
+        monkeypatch.setattr(bl, "_backlog_data", lambda: (None, {}, {}))
+        data = dq._scan.__wrapped__("website")
+        assert data["baseline_no_token"]["case_id"].tolist() == [2, 3]
+        assert data["elsewhere"]["cases"].tolist() == [1]
+        assert dq._affecting(data) == 2
+
     def test_every_check_is_shown_once(self):
         from src.ui import data_quality as dq
         keys = [k for k, _t, _d in dq._AFFECTS_FIGURES + dq._HYGIENE]
@@ -236,6 +256,35 @@ class TestWhatTheDateSays:
         names = {bl._table_file_name("website", run) for run in bl.RUNS}
         assert len(names) == len(bl.RUNS)
         assert all(re.search(r"_\d{4}-\d\d-\d\d\.csv$", n) for n in names)
+
+
+class TestMartechSaysWhatItLeavesOut:
+    def test_the_other_runs_are_counted_under_the_table(self, monkeypatch):
+        import contextlib
+        import types
+
+        from src import martech
+        from src.ui import martech_tab as mt
+        run = {"id": 1, "name": "KV NL", "passed_count": 3}
+        other = {"id": 2, "name": "XYZ", "passed_count": 40}
+        plan = {"name": "P", "entries": [{"runs": [run]}, {"runs": [other]}]}
+        drawn = []
+        box = contextlib.nullcontext()
+        monkeypatch.setattr(mt, "st", types.SimpleNamespace(
+            spinner=lambda *a: box, columns=lambda *a, **k: [box, box],
+            container=lambda **k: box, caption=lambda *a: None,
+            markdown=lambda html, **k: drawn.append(html),
+            download_button=lambda *a, **k: None))
+        monkeypatch.setattr(mt, "section_title", lambda *a, **k: None)
+        monkeypatch.setattr(mt.global_filter, "current", lambda: ("martech", ""))
+        monkeypatch.setattr(martech, "fetch_plan",
+                            lambda: {"plan": plan, "read_at": 1.0, "base_url": "https://x"})
+        monkeypatch.setattr(martech, "fetch_statuses", lambda: {1: "Passed"})
+        mt.render()
+        page = " ".join(drawn)
+        assert "3 in scope of 3 tests in 1 run<" in page
+        assert "1 more run of the plan (40 tests) is of no Business Unit" in page
+        assert "XYZ" not in page
 
 
 # ── ready means ready ────────────────────────────────────────────────────────

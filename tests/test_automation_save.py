@@ -40,7 +40,7 @@ class TestConfig:
         assert sv.config_for("The Perfume Shop", "mobile_app", TABLE).coefficient is None
 
     def test_a_missing_bu_is_not_configured_never_zero(self):
-        assert sv.config_for("Marionnaud", "website", TABLE).coefficient is None
+        assert sv.config_for("Trekpleister", "website", TABLE).coefficient is None
 
     def test_invalid_values_are_not_configured(self):
         for bu in ("Kruidvat", "Savers", "Superdrug"):
@@ -57,16 +57,16 @@ class TestConfig:
         table = {**TABLE, "default": 0.003}
         own = sv.config_for("Drogas", "website", table)
         assert (own.coefficient, own.is_default) == (0.004, False)
-        other = sv.config_for("Marionnaud", "website", table)
+        other = sv.config_for("Trekpleister", "website", table)
         assert (other.coefficient, other.is_default) == (0.003, True)
 
     def test_the_root_default_never_reaches_another_scope(self):
         """Mobile App counts by priority and OS: a website coefficient is not
         its coefficient.  Only the scope's own table (and its own default)."""
         table = {**TABLE, "default": 0.003}
-        assert sv.config_for("Marionnaud", "mobile_app", table).coefficient is None
+        assert sv.config_for("Trekpleister", "mobile_app", table).coefficient is None
         table["mobile_app"] = {"default": 0.02}
-        assert sv.config_for("Marionnaud", "mobile_app", table).coefficient == 0.02
+        assert sv.config_for("Trekpleister", "mobile_app", table).coefficient == 0.02
 
     def test_the_old_time_save_table_is_not_read(self):
         """The first version stored a TOTAL time save per BU.  Read as a
@@ -159,7 +159,7 @@ class TestTheSummaryTable:
         return pd.DataFrame([
             {"BU": "Drogas", "Scope": "Website", "Total": 2_000, "Automated": 1_800,
              "Backlog": 50, "Coverage %": 90.0},
-            {"BU": "Marionnaud", "Scope": "Website", "Total": 5_000, "Automated": 4_000,
+            {"BU": "Trekpleister", "Scope": "Website", "Total": 5_000, "Automated": 4_000,
              "Backlog": 0, "Coverage %": 80.0},
         ])
 
@@ -171,11 +171,11 @@ class TestTheSummaryTable:
         assert unit == "MD per release cycle"
         assert saves["Drogas"].saved == pytest.approx(9.0)
         assert saves["Drogas"].effort == pytest.approx(10.0)
-        assert saves["Marionnaud"] is None
+        assert saves["Trekpleister"] is None
 
     def test_the_column_shows_figures_and_the_placeholder(self):
         from src.ui import backlog_tab as bl
-        saves = {"Drogas": sv.compute(0.005, 1_800, 50, 2_000), "Marionnaud": None}
+        saves = {"Drogas": sv.compute(0.005, 1_800, 50, 2_000), "Trekpleister": None}
         out = bl._summary_table_html(self._display(), ["Total", "Automated", "Backlog"],
                                      saves=saves, save_unit="MD per release cycle")
         assert "Automation save" in out and "MD per release cycle" in out
@@ -217,7 +217,7 @@ class TestTheDeviceSplit:
         display = TestTheSummaryTable._display()
         saves = {"Drogas": sv.compute(0.005, 1_800, 50, 2_000,
                                       {"Desktop": 1_200, "Mobile": 600}),
-                 "Marionnaud": None}
+                 "Trekpleister": None}
         out = bl._summary_table_html(display, ["Total", "Automated", "Backlog"],
                                      saves=saves, save_unit="MD per release cycle")
         assert "<i>Desktop</i><b>6.0</b><i>Mobile</i><b>3.0</b>" in out

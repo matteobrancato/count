@@ -10,8 +10,8 @@ description says what the statuses mean —
     Passed = merged · Accepted fail = PR raised · Retest = reviewed and approved
     for automation · Reviewed = fixed on MQA, to be approved · Failed = query
     raised to MQA · N/A = not applicable
-    Blocked (no access / Adobe) and On hold (Marionnaud) are "not part of the
-    backlog calculation"
+    Blocked (no access / Adobe) and On hold are "not part of the backlog
+    calculation"
 
 — so a test is merged, in the backlog, blocked or on hold, or not applicable, and
 the first two are what is IN SCOPE.  It is the base of the weekly report too
@@ -250,25 +250,22 @@ _OUT_OF_BACKLOG_LABELS = {"blocked", "on hold"}
 # adds later lands after them, by id, so it is shown rather than dropped.
 _OPEN_ORDER = (3, 4, 9, 8, 10, 5, 2, 6)
 
-# A run is "KV NL", "IPXL BE", "WTR": the first word names the BU, and the
-# Marionnaud countries are their own tokens (MFR, MCH, …).
+# A run is "KV NL", "IPXL BE", "WTR": the first word names the BU.
 _BU_OF_FIRST_WORD = {
     "ipxl": "ICI Paris XL", "kv": "Kruidvat", "tkp": "Trekpleister",
     "tp": "Trekpleister", "trekpleister": "Trekpleister", "wtr": "Watsons Turkey",
     "drg": "Drogas", "sd": "Superdrug", "sv": "Savers", "tps": "The Perfume Shop",
-    **dict.fromkeys(("mrn", "mfr", "mch", "mat", "mcz", "mro", "mit", "msk", "mhu"),
-                    "Marionnaud"),
 }
 # The BUs this module knows about, for the scope's BU list before anything is read.
 KNOWN_BUS = tuple(dict.fromkeys(_BU_OF_FIRST_WORD.values()))
 
 
 def bu_of_run(run_name: str) -> str:
-    """The Business Unit a run belongs to.  A run this module does not know is
-    its own row, named as in the plan: a test is never dropped for want of a
-    mapping."""
+    """The Business Unit a run belongs to, or "" when it is of none on this
+    dashboard.  Such a run is in no figure, and the page says how many there are
+    (`split_runs`): a test is never dropped without a word."""
     words = (run_name or "").split()
-    return _BU_OF_FIRST_WORD.get(words[0].lower(), run_name) if words else run_name
+    return _BU_OF_FIRST_WORD.get(words[0].lower(), "") if words else ""
 
 
 @dataclass(frozen=True)
@@ -293,6 +290,11 @@ def runs_in_plan(plan: dict) -> list[Run]:
             out.append(Run(int(run["id"]), name, bu_of_run(name),
                            {sid: n for sid, n in counts.items() if n}))
     return out
+
+
+def split_runs(runs: list[Run]) -> tuple[list[Run], list[Run]]:
+    """(the runs of the dashboard's Business Units, the others)."""
+    return [r for r in runs if r.bu], [r for r in runs if not r.bu]
 
 
 def label(statuses: dict[int, str], status_id: int) -> str:
