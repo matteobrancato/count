@@ -14,3 +14,6 @@ venv/
 
 # OS noise
 .DS_Store
+
+# Static snapshots (python -m src.static_export) hold real figures — never commit
+exports/

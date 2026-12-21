@@ -350,6 +350,22 @@ streamlit run app.py
 
 The app opens at `http://localhost:8501`.
 
+### Static snapshot (one HTML file)
+
+```bash
+python -m src.static_export
+```
+
+Writes `exports/<YYYY-MM-DD>/index.html`: Website, Mobile App and Microservices,
+every run, the All-BU table and each BU's detail with country and device
+selectors. HTML, CSS and JavaScript are inline, nothing is loaded from the
+network, and every figure sits in one `const DATA = {...}` block taken from
+`backlog_tab._stats`. TestRail is read once, with the keys in
+`.streamlit/secrets.toml` (15 to 30 minutes at TestRail's rate limit). The file
+holds counts and names of BUs, countries and devices only. It is refused if it
+would contain the TestRail host, a URL or a credential. `exports/` is
+gitignored. The app does not import the export.
+
 ---
 
 ## Testing

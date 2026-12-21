@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Automation Coverage · snapshot</title>
+<style>
+:root{/*__CSS_VARS__*/}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--canvas);color:var(--text);
+  font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 24px 48px}
+h1{margin:0;font-size:26px;line-height:1.15;color:var(--ink);letter-spacing:-.01em}
+h2{margin:30px 0 10px;font-size:15px;color:var(--ink)}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
+.title{display:flex;align-items:center;gap:12px}
+.mark{width:14px;height:28px;border-radius:4px;background:var(--brand);flex:none}
+.stamp{margin:0;padding:6px 12px;border-radius:999px;background:var(--brand-soft);color:var(--ink);font-size:13px}
+.stamp b{font-weight:700}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-bottom:10px}
+.bar .lab{font-size:12px;font-weight:600;color:var(--muted);min-width:48px}
+.bar button{font:inherit;font-size:13px;padding:6px 13px;border-radius:999px;border:1px solid var(--border-2);
+  background:var(--surface);color:var(--text);cursor:pointer}
+.bar button:hover{border-color:var(--faint)}
+.bar button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.bar button:focus-visible,select:focus-visible,.bu:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
+.tiles.sm{grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;min-width:0}
+.tile .l{font-size:12.5px;font-weight:600;color:var(--muted)}
+.tile .n{margin-top:4px;font-size:30px;font-weight:700;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
+.tiles.sm .n{font-size:24px}
+.tile .u{margin-top:2px;font-size:12px;color:var(--muted)}
+.box{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{padding:10px 12px;border-bottom:1px solid var(--border);background:var(--canvas);color:var(--muted);
+  font-size:11.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;text-align:right;white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:right;vertical-align:middle}
+th.l,td.l{text-align:left}
+tbody tr:last-child td{border-bottom:0}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--canvas)}
+tbody tr.sel{background:var(--brand-soft)}
+td.s{color:var(--ink);font-weight:600}
+td.m{color:var(--muted)}
+.bu{all:unset;cursor:pointer;font-weight:600;color:var(--ink)}
+.share{display:block;font-size:11px;font-weight:600}
+.cov{display:flex;align-items:center;gap:8px;min-width:180px}
+.track{flex:1;height:8px;border-radius:4px;background:var(--grid);overflow:hidden}
+.fill{height:100%;border-radius:4px}
+.cv{min-width:50px;font-weight:700;text-align:right}
+.sub{display:block;margin-top:2px;font-size:11.5px;color:var(--muted)}
+.dash{color:var(--muted)}
+.card{margin-top:30px;padding:18px 20px 20px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.card h2{margin:0}
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
+.controls{display:flex;flex-wrap:wrap;gap:10px}
+.controls label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--muted)}
+select{min-width:170px;padding:6px 8px;border:1px solid var(--border-2);border-radius:8px;background:var(--surface);
+  color:var(--ink);font:inherit;font-size:14px}
+.card .tile{background:var(--canvas);border-color:var(--border)}
+.line{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:13.5px}
+.line b{color:var(--ink);font-variant-numeric:tabular-nums}
+.line .k{color:var(--muted)}
+.none{margin:16px 0 0;color:var(--muted)}
+.nojs{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+@media (max-width:720px){
+  main{padding:16px 12px 32px}
+  h1{font-size:22px}
+  .top{margin-bottom:16px}
+  .tile{padding:12px 14px}
+  .tile .n{font-size:26px}
+  .tiles.sm .n{font-size:22px}
+  table,tbody,tr,td{display:block;width:100%}
+  thead{display:none}
+  tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;padding:12px 14px;border-bottom:1px solid var(--border)}
+  tbody tr:last-child{border-bottom:0}
+  td{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:2px 0;border:0;text-align:right}
+  td::before{content:attr(data-label);color:var(--muted);font-size:12px;font-weight:400;text-align:left}
+  td.l{grid-column:1/-1;display:block;text-align:left}
+  td.l::before{content:none}
+  td.c{padding-top:6px}
+  td.c::before{content:attr(data-label);display:block;margin-bottom:2px}
+  .cov{min-width:0}
+  .card{padding:14px}
+  .controls{width:100%}
+  .controls label{flex:1 1 100%}
+  select{width:100%;min-width:0}
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div class="title"><span class="mark"></span><h1>Automation Coverage</h1></div>
+    <p class="stamp">Snapshot generated <b id="gen"></b></p>
+  </header>
+  <noscript><p class="nojs">This snapshot needs JavaScript to show its figures.</p></noscript>
+  <nav class="bar" id="scopes" aria-label="Scope"></nav>
+  <nav class="bar" id="runs" aria-label="Run"></nav>
+  <section class="tiles" id="kpis"></section>
+  <h2>All Business Units</h2>
+  <div class="box" id="table"></div>
+  <section class="card" id="detail">
+    <div class="head">
+      <h2 id="bu-title"></h2>
+      <div class="controls">
+        <label>Business Unit<select id="sel-bu"></select></label>
+        <label>Country<select id="sel-country"></select></label>
+        <label>Device<select id="sel-device"></select></label>
+      </div>
+    </div>
+    <div id="bu-body"></div>
+  </section>
+</main>
+<script>
+const DATA = /*__DATA__*/null;
+(function () {
+  "use strict";
+  var F = {};
+  DATA.fields.forEach(function (f, i) { F[f] = i; });
+  var state = { scope: 0, run: 0, bu: 0, country: "", device: "" };
+
+  function $(id) { return document.getElementById(id); }
+  function v(stats, field) { return stats[F[field]]; }
+  function num(n) { return Number(n).toLocaleString("en-US"); }
+  function pct(x) { return Number(x).toFixed(1) + "%"; }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function cases(n) { return num(n) + (n === 1 ? " case" : " cases"); }
+  function scope() { return DATA.scopes[state.scope]; }
+  function run() { return scope().runs[state.run]; }
+  function isMapp() { return scope().scope === "Mobile App"; }
+
+  function tile(label, value, under) {
+    return '<div class="tile"><div class="l">' + esc(label) + '</div><div class="n">' + value +
+      "</div>" + (under ? '<div class="u">' + under + "</div>" : "") + "</div>";
+  }
+
+  function buttons(el, items, current, pick) {
+    el.innerHTML = '<span class="lab">' + esc(el.getAttribute("aria-label")) + "</span>" +
+      items.map(function (label, i) {
+        return '<button type="button" data-i="' + i + '" aria-pressed="' + (i === current) + '">' +
+          esc(label) + "</button>";
+      }).join("");
+    Array.prototype.forEach.call(el.querySelectorAll("button"), function (b) {
+      b.addEventListener("click", function () { pick(Number(b.getAttribute("data-i"))); });
+    });
+  }
+
+  function drawSwitches() {
+    buttons($("scopes"), DATA.scopes.map(function (s) { return s.scope; }), state.scope, function (i) {
+      var was = run().run;
+      state.scope = i;
+      var same = scope().runs.findIndex(function (r) { return r.run === was; });
+      state.run = same < 0 ? 0 : same;
+      state.bu = 0; state.country = ""; state.device = "";
+      draw();
+    });
+    buttons($("runs"), scope().runs.map(function (r) { return r.run; }), state.run, function (i) {
+      var was = run().rows[state.bu] && run().rows[state.bu].bu;
+      state.run = i;
+      var same = run().rows.findIndex(function (r) { return r.bu === was; });
+      state.bu = same < 0 ? 0 : same;
+      draw();
+    });
+  }
+
+  function drawTiles() {
+    var t = run().total, cov = v(t, "cov_total"), ex = v(t, "cov_ex_partial");
+    $("kpis").innerHTML =
+      tile("Total baseline", num(v(t, "total")), "across " + run().bus + (run().bus === 1 ? " Business Unit" : " Business Units")) +
+      tile("Automated", num(v(t, "automated")), "") +
+      tile("Coverage", pct(cov), ex !== cov ? "excl. Partially " + pct(ex) : "");
+  }
+
+  function columns(rows) {
+    var cols = [["total", "Total", "s"], ["automated", "Automated", "s"], ["backlog", "Backlog", "s"],
+      ["in_progress", "In progress", "m"], ["to_be_updated", "To be updated", "m"],
+      ["partially_automated", "Partially", "m"], ["not_applicable", "Not applicable", "m"],
+      ["unknown", "Unknown", "m"]];
+    return cols.filter(function (c) {
+      if (c[0] !== "in_progress" && c[0] !== "unknown") return true;
+      return rows.some(function (r) { return v(r.stats, c[0]) > 0; });
+    });
+  }
+
+  function drawTable() {
+    var rows = run().rows, cols = columns(rows);
+    var leadsEx = rows.some(function (r) { return v(r.stats, "cov_ex_partial") !== v(r.stats, "cov_total"); });
+    var covHead = leadsEx ? "Coverage excl. Partially" : "Coverage";
+    var head = '<thead><tr><th class="l">Business Unit</th>' + cols.map(function (c) {
+      return "<th>" + c[1] + "</th>";
+    }).join("") + '<th class="l">' + covHead + "</th></tr></thead>";
+    var body = rows.map(function (r, i) {
+      var s = r.stats, cells = cols.map(function (c) {
+        var extra = "";
+        if (c[0] === "backlog" && r.backlog_share !== undefined) {
+          extra = '<span class="share" style="color:' + r.backlog_color + '" title="Backlog share of the Total">' +
+            pct(r.backlog_share) + "</span>";
+        }
+        return '<td class="' + c[2] + '" data-label="' + c[1] + '"><span>' + num(v(s, c[0])) + extra + "</span></td>";
+      }).join("");
+      var real = v(s, "cov_total"), cov = v(s, "cov_ex_partial"), covCell;
+      if (!v(s, "total")) {
+        covCell = '<span class="dash">—</span>';
+      } else {
+        covCell = '<div class="cov"><div class="track"><div class="fill" style="width:' + Math.min(cov, 100) +
+          "%;background:" + r.cov_color + '"></div></div><span class="cv" style="color:' + r.cov_color + '">' +
+          pct(cov) + "</span></div>" + (cov !== real ? '<span class="sub">incl. Partially ' + pct(real) + "</span>" : "");
+      }
+      return '<tr data-i="' + i + '"' + (i === state.bu ? ' class="sel"' : "") + '><td class="l"><button type="button" class="bu">' +
+        esc(r.bu) + "</button></td>" + cells + '<td class="l c" data-label="' + covHead + '">' + covCell + "</td></tr>";
+    }).join("");
+    $("table").innerHTML = "<table>" + head + "<tbody>" + body + "</tbody></table>";
+    Array.prototype.forEach.call($("table").querySelectorAll("tbody tr"), function (tr) {
+      tr.addEventListener("click", function () {
+        state.bu = Number(tr.getAttribute("data-i")); state.country = ""; state.device = "";
+        drawTable(); drawDetail();
+        $("detail").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+
+  function options(sel, items, current) {
+    sel.innerHTML = items.map(function (o) {
+      return '<option value="' + esc(o[0]) + '"' + (o[0] === current ? " selected" : "") + ">" + esc(o[1]) + "</option>";
+    }).join("");
+  }
+
+  function drawDetail() {
+    var r = run().rows[state.bu];
+    $("bu-title").textContent = r.bu;
+    options($("sel-bu"), run().rows.map(function (x, i) { return [String(i), x.bu]; }), String(state.bu));
+    var countries = r.countries || [], devices = r.devices || [];
+    options($("sel-country"), [["", "All countries"]].concat(countries), state.country);
+    options($("sel-device"), [["", "All devices"]].concat(devices.map(function (d) { return [d, d]; })), state.device);
+    $("sel-country").disabled = countries.length < 2;
+    $("sel-device").disabled = devices.length < 2;
+    var s = r.cells && r.cells[state.country + "|" + state.device];
+    if (!s) {
+      $("bu-body").innerHTML = '<p class="none">No baseline rows for this selection.</p>';
+      return;
+    }
+    var all = r.cells["|"];
+    var t = [tile("Total", num(v(s, "total")), cases(v(s, "u_total"))),
+      tile("Automated", num(v(s, "automated")), cases(v(s, "u_auto"))),
+      tile("Backlog", num(v(s, "backlog")), cases(v(s, "u_back")))];
+    if (v(all, "in_progress")) t.push(tile("In progress", num(v(s, "in_progress")), cases(v(s, "u_ip"))));
+    t.push(tile("Partially automated", num(v(s, "partially_automated")), cases(v(s, "u_part"))),
+      tile("To be updated", num(v(s, "to_be_updated")), cases(v(s, "u_tbu"))),
+      tile("Not applicable", num(v(s, "not_applicable")), cases(v(s, "u_na"))));
+    if (v(all, "unknown")) t.push(tile("Unknown", num(v(s, "unknown")), ""));
+    var line = [["Coverage", v(s, "cov_total")], ["Coverage vs Automatable", v(s, "cov_automatable")]];
+    if (v(s, "partially_automated")) line.push(["Coverage excl. Partially Automated", v(s, "cov_ex_partial")]);
+    line.push(["Not Applicable", v(s, "na_pct")]);
+    var fw = (isMapp() ? [["ios", "iOS"], ["android", "Android"]]
+      : [["java", "Java"], ["testim", "TestIM"], ["playwright", "Playwright"]])
+      .filter(function (f) { return v(s, f[0]) > 0; });
+    $("bu-body").innerHTML = '<div class="tiles sm">' + t.join("") + "</div>" +
+      '<div class="line">' + line.map(function (p) {
+        return '<span><span class="k">' + p[0] + "</span> <b>" + pct(p[1]) + "</b></span>";
+      }).join("") + "</div>" +
+      (fw.length ? '<div class="line"><span class="k">Automated by framework</span>' + fw.map(function (f) {
+        return "<span>" + f[1] + " <b>" + num(v(s, f[0])) + "</b></span>";
+      }).join("") + "</div>" : "");
+  }
+
+  function draw() { drawSwitches(); drawTiles(); drawTable(); drawDetail(); }
+
+  $("sel-bu").addEventListener("change", function (e) {
+    state.bu = Number(e.target.value); state.country = ""; state.device = ""; drawTable(); drawDetail();
+  });
+  $("sel-country").addEventListener("change", function (e) { state.country = e.target.value; drawDetail(); });
+  $("sel-device").addEventListener("change", function (e) { state.device = e.target.value; drawDetail(); });
+  $("gen").textContent = DATA.generated;
+  draw();
+})();
+</script>
+</body>
+</html>
