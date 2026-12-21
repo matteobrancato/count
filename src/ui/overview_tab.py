@@ -72,6 +72,19 @@ def _mapp_rows(automated: pd.DataFrame) -> pd.DataFrame:
     return cases.merge(grid, on="bu").reset_index(drop=True)
 
 
+def _sanity_rows(scope: str) -> pd.DataFrame:
+    """The automated rows of the Production Sanity RUN, the ones the Backlog table
+    counts.  This card used to read the `prod_sanity` label off every automated row,
+    Testim's included, long after it was agreed that a sanity baseline counts Testim
+    on Watsons Turkey only (2026-10-20): Drogas had 282 here and 230 there, on the
+    same day and under the same name."""
+    columns = ["bu", "case_id", "country_label", "device"]
+    _summary, expanded_by_bu, _auto = backlog_tab._run_data(backlog_tab.RUN_PS, scope)
+    rows = [exp[exp["category"] == "automated"].assign(bu=bu)[columns]
+            for (bu, sc), exp in expanded_by_bu.items() if sc == scope]
+    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns)
+
+
 def _apply_selection(df: pd.DataFrame, selection: dict[str, list[str]]) -> pd.DataFrame:
     if df.empty or not selection:
         return df.iloc[0:0]
@@ -108,7 +121,7 @@ def _breakdown_table(subset: pd.DataFrame, keys: list[str]) -> None:
         df.rename(columns=_BREAKDOWN_LABELS), width="stretch", hide_index=True,
         column_config={
             "Automated Rows": st.column_config.NumberColumn(
-                "Automated Rows",
+                "Automated Rows", format="localized",
                 help="Expanded rows: one per case × country × device."),
         },
     )
@@ -121,16 +134,18 @@ _BROWSER = (("🖥", "Desktop"), ("📱", "Mobile"))
 
 
 def _metric_card(title: str, subset: pd.DataFrame, accent: str,
-                 tooltip: str = "", scope: str = "website") -> None:
+                 meaning: str = "", scope: str = "website") -> None:
+    """One total with its breakdowns.  *meaning* is written on the card, not left to
+    a tooltip: these are the figures most easily taken for the ones in the table."""
     tot = metrics.totals(subset)
+    cases = int(subset["case_id"].nunique()) if not subset.empty else 0
     split = " &nbsp;·&nbsp; ".join(
         f'{icon} {name} <b style="color:{COLORS["text"]}">'
         f'{int((subset["device"] == name).sum()) if not subset.empty else 0:,}</b>'
         for icon, name in _PLATFORMS.get(scope, _BROWSER))
-    tip = f' title="{tooltip}"' if tooltip else ""
     st.markdown(
         f"""
-        <div{tip} style="
+        <div style="
             padding:18px 22px;border-radius:16px;
             background:linear-gradient(135deg,{accent}1f,{accent}08);
             border:1px solid {accent}3a;margin-bottom:8px;
@@ -140,10 +155,14 @@ def _metric_card(title: str, subset: pd.DataFrame, accent: str,
             <div style="font-size:36px;font-weight:800;color:{COLORS['ink']};margin-top:4px;
                         letter-spacing:-0.02em;line-height:1.05">
                 {tot['total']:,}
+                <span style="font-size:13px;font-weight:500;letter-spacing:0;
+                             color:{COLORS['muted']}">rows · {cases:,} cases</span>
             </div>
             <div style="font-size:13px;color:{COLORS['muted']};margin-top:6px">
                 {split}
             </div>
+            <div style="font-size:12px;color:{COLORS['muted']};margin-top:8px;
+                        min-height:36px;line-height:1.5">{meaning}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -211,28 +230,31 @@ def render() -> None:
 
     smoke  = metrics.select_smoke(automated)
     regr   = metrics.select_regression(automated)
-    sanity = metrics.select_prod_sanity(automated)
+    has_run = backlog_tab.RUN_PS in backlog_tab.runs_for(scope)
+    sanity = (_apply_selection(_sanity_rows(scope), selection) if has_run
+              else metrics.select_prod_sanity(automated))
     # A scope with no Production Sanity suite (the Mobile App) would show a
     # permanent "0" — read as "nothing covered" rather than "not a thing here".
     # The card stays wherever the suite exists, and anywhere a case carries the
     # label anyway, so a real number is never hidden.
-    show_ps = backlog_tab.RUN_PS in backlog_tab.runs_for(scope) or not sanity.empty
+    show_ps = has_run or not sanity.empty
     cols = st.columns(3 if show_ps else 2, gap="medium")
     c1, c2 = cols[0], cols[1]
     with c1:
         _metric_card(
             "Smoke Suite", smoke, COLORS["warning"],
-            tooltip="Automated cases whose Priority is Highest.", scope=scope,
+            meaning="Every automated case with priority Highest, in the regression "
+                    "or not.", scope=scope,
         )
     with c2:
         _metric_card(
-            "All Automated Cases", regr, COLORS["brand"],
-            tooltip=("Every automated case (deduplicated) in this scope — "
-                     "NOT the regression baseline. For the baseline figures "
-                     "see the Backlog tab."), scope=scope,
+            "All Automated", regr, COLORS["brand"],
+            meaning="Every automated case, not only the regression the table "
+                    "measures.", scope=scope,
         )
     if show_ps:
         with cols[2]:
             _metric_card("Production Sanity", sanity, COLORS["success"],
-                         tooltip="Automated cases carrying the prod_sanity label.",
+                         meaning=("The Automated of the Production Sanity run." if has_run
+                                  else "Automated cases labelled prod_sanity."),
                          scope=scope)

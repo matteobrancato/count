@@ -143,26 +143,31 @@ def project_versions(project: str) -> list[dict]:
 
 
 @st.cache_data(ttl=DAY_TTL, show_spinner=False)
-def field_ids_by_name(names: tuple[str, ...]) -> dict[str, str]:
-    """{field name: field id} for the named fields that exist on this site.
-
-    Custom field ids differ from one Jira site to the next, so they are looked
-    up by name rather than hardcoded.
-    """
+def _site_fields() -> dict[str, str]:
+    """{field name: field id} of the whole site.  A failure raises, so it is never
+    what the cache keeps for the day."""
     conf = _conf()
     if not conf:
         return {}
     base, user, token = conf
+    resp = requests.get(f"{base}/rest/api/3/field",
+                        auth=HTTPBasicAuth(user, token), timeout=_TIMEOUT)
+    resp.raise_for_status()
+    return {f["name"]: f["id"] for f in resp.json() if f.get("name")}
+
+
+def field_ids_by_name(names: tuple[str, ...]) -> dict[str, str]:
+    """{field name: field id} for the named fields that exist on this site.
+
+    Custom field ids differ from one Jira site to the next, so they are looked
+    up by name rather than hardcoded.  {} when Jira cannot say, on this call only.
+    """
     try:
-        resp = requests.get(f"{base}/rest/api/3/field",
-                            auth=HTTPBasicAuth(user, token), timeout=_TIMEOUT)
-        if not resp.ok:
-            return {}
-        wanted = set(names)
-        return {f["name"]: f["id"] for f in resp.json() if f.get("name") in wanted}
+        fields = _site_fields()
     except Exception:
         logger.exception("Jira field lookup failed")
         return {}
+    return {n: fields[n] for n in names if n in fields}
 
 
 class QueryRejected(RuntimeError):

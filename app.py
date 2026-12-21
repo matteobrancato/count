@@ -15,16 +15,14 @@ deploy_guard.reload_after_deploy()
 
 # E402 on purpose: these imports MUST follow the guard, or a deploy runs the new
 # app.py against the old src/ modules (see deploy_guard).
-from src import freshness, nextgen_bs  # noqa: E402
+from src import features, freshness, nextgen_bs  # noqa: E402
 from src import testrail_client as tr  # noqa: E402
 from src.methodology import METHODOLOGY_MD  # noqa: E402
 from src.ui import (  # noqa: E402
     backlog_tab,
-    chat_assistant,
     data_quality,
     global_filter,
     isolation,
-    leakage_tab,
     overview_tab,
     styles,
 )
@@ -72,20 +70,6 @@ def _report_timings(total: float) -> None:
         st.caption(nextgen_bs.setup_state())
 
 
-# -------------------------------------------------------------------- freshness
-# The numbers load once per business day and then stay cached all day — see
-# src/freshness.py.  A session counts as warm only for the stamp it warmed up
-# on, so a clear (the daily rollover, or ↻ pressed by anyone) sends EVERY open
-# session back through the visible loader, instead of leaving a tab opened
-# yesterday to reload silently behind a page that looks frozen.
-def _is_warm() -> bool:
-    return st.session_state.get("_warmed_for") == freshness.stamp()
-
-
-def _mark_warm() -> None:
-    st.session_state["_warmed_for"] = freshness.stamp()
-
-
 # -------------------------------------------------------------------- header
 # The icon and the title are ONE element, one inline-flex row that centres them on
 # each other.  As two markdown elements they sat on two different line boxes —
@@ -99,7 +83,7 @@ _BRAND = (
     f"display:inline-flex;align-items:center;justify-content:center;font-size:24px;"
     f"background:linear-gradient(135deg,{COLORS['brand']} 0%,{COLORS['brand_strong']} 100%);"
     f"box-shadow:0 3px 10px rgba(46,91,255,0.28)'>🧪</span>"
-    "<span style='font-size:30px;font-weight:700;line-height:1;white-space:nowrap;"
+    "<span style='font-size:clamp(23px,6.4vw,30px);font-weight:700;line-height:1;white-space:nowrap;"
     "letter-spacing:-0.02em'>Automation Coverage</span></span>"
 )
 
@@ -114,71 +98,78 @@ def _overview_dialog() -> None:
     """Cross-BU automated totals — a window, not a tab.  Its body runs only
     while it is open: as a tab it re-ran on every visit, and it answers a
     question people ask now and then, not the one they open the page for."""
-    if not _is_warm():
+    if not freshness.is_ready():
         st.caption("Available once the data has finished loading.")
         return
     overview_tab.render()
 
 
-def _freshness_label(scope: str = "website") -> None:
-    """Utility bar pinned (`.st-key-freshness`) to the tab-bar's top-right:
+def _utility_bar(scope: str):
+    """The quiet line under the title:
 
-        ℹ️ How numbers are calculated · 🧹 Data quality · Updated 3m ago ↻ · 🧭 Overview
+        Data as of 21 Dec 2026, 09:05 CET ↻      How numbers are calculated · Data quality · Overview
 
-    The two disclosures are popovers styled as plain text links (underline on
-    hover) so they carry no visual weight until needed — they used to be
-    full-width expanders competing with the numbers.  Hovering the bar reveals
-    the tiny ↻ that refreshes ONLY the numbers.
+    Returns the function that draws the part which needs the numbers.  On the run
+    that loads them `main` calls it once the section is on screen: drawn before,
+    it had nothing to report — and that is what stayed on the page.
+    "Data quality" answered "available once the data has finished loading" to
+    every first visit, with the numbers already in the table below it (seen
+    live, 2026-12-21), because opening a popover does not rerun the page.
+
+    The methodology needs no number, so it is there from the start: something to
+    read while the first load of the day runs.
     """
-    updated_at = freshness.stamp()
-    # Native horizontal flex row (Streamlit ≥1.46): the items are centred on one
+    # Native horizontal flex rows (Streamlit ≥1.46): the items are centred on one
     # optical line by the framework, so no hand-rolled flex/line-height CSS is
     # needed — that was what left the labels sitting at different heights.
-    with st.container(
-        key="freshness", horizontal=True, vertical_alignment="center",
-        gap="small", width="content",
-    ):
-        with st.popover("ℹ️ How numbers are calculated"):
-            # Marker class — see `:has(.methodology-panel)` in styles.py.
-            st.markdown('<div class="methodology-panel"></div>',
-                        unsafe_allow_html=True)
-            st.markdown(METHODOLOGY_MD)
+    row = {"horizontal": True, "vertical_alignment": "center", "gap": "small"}
+    with st.container(key="freshness", horizontal_alignment="distribute", **row):
+        data = st.container(key="freshness_data", width="content", **row)
+        links = st.container(key="freshness_links", width="content", **row)
+    with links, st.popover("ℹ️ How numbers are calculated"):
+        # Marker class — see `:has(.methodology-panel)` in styles.py.
+        st.markdown('<div class="methodology-panel"></div>', unsafe_allow_html=True)
+        st.markdown(METHODOLOGY_MD)
 
-        # The scan derives from already-loaded frames, but on a cold start those
-        # frames don't exist yet — computing here would run the heavy load
-        # BEFORE the warm-up status box.  So it only engages once warm.
-        warm = _is_warm()
-        n_findings = data_quality.finding_count(scope) if warm else None
-        dq_label = ("🧹 Data quality" if not n_findings
-                    else f"🧹 Data quality · {n_findings}")
-        with st.popover(dq_label):
-            if warm:
-                data_quality.render_body(scope)
-            else:
-                st.caption("Available once the data has finished loading.")
+    def finish() -> None:
+        ready = freshness.is_ready()
+        read_at = freshness.read_at(scope)
+        with data:
+            if read_at is not None:
+                # A date, not "10h ago": these numbers get screenshotted, and an
+                # age means nothing in a mail opened three days later.
+                #
+                # <span>, not <div>: Streamlit gives the markdown container a
+                # margin-bottom of -1rem assuming a <p> inside supplies +1rem.  A
+                # bare block <div> gets no such margin, so the box collapses 16px
+                # and the text drifts below the row's centre line.
+                st.markdown(
+                    f"<span class='fresh-at' title='Read "
+                    f"{freshness.relative_time(read_at)}'>Data as of "
+                    f"<b>{freshness.as_of(read_at)}</b></span>",
+                    unsafe_allow_html=True)
+            # No help tooltip: it rendered a large card covering the label.  The ↻
+            # glyph + hover rotation are self-explanatory.
+            if st.button("↻", key="refresh_mini"):
+                freshness.clear_everything()
+                st.rerun()
+        # Both read the TestRail baseline.  On a scope that has none they could
+        # only say so, and a control with nothing behind it is clutter.
+        if not data_quality.applies_to(scope):
+            return
+        with links:
+            found = data_quality.finding_count(scope) if ready else None
+            with st.popover("🧹 Data quality" + (f" · {found:,}" if found else "")):
+                if ready:
+                    data_quality.render_body(scope)
+                else:
+                    st.caption("Available once the data has finished loading.")
+            # A button + dialog rather than a popover: a popover's body runs on
+            # every rerun, open or not, and the Overview is not free to draw.
+            if st.button("🧭 Overview", key="overview_open"):
+                _overview_dialog()
 
-        # <span>, not <div>: Streamlit gives the markdown container a
-        # margin-bottom of -1rem assuming a <p> inside supplies +1rem.  A bare
-        # block <div> gets no such margin, so the box collapses 16px and the
-        # text drifts below the row's centre line.  Inline HTML is wrapped in a
-        # <p> by the markdown pass, which restores the balance.
-        st.markdown(
-            f"<span style='font-size:11px;white-space:nowrap'>"
-            f"<span style='color:{COLORS['muted']}'>Updated </span>"
-            f"<b style='color:{COLORS['text']};font-weight:600'>"
-            f"{freshness.relative_time(updated_at)}</b></span>",
-            unsafe_allow_html=True,
-        )
-        # No help tooltip: it rendered a large card covering the label.  The ↻
-        # glyph + hover rotation are self-explanatory.
-        if st.button("↻", key="refresh_mini"):
-            freshness.clear_everything()
-            st.rerun()
-        # Styled as the two text links above (`.st-key-overview_open`).  A
-        # button + dialog rather than a popover: a popover's body runs on every
-        # rerun, open or not, and the Overview is not free to draw.
-        if st.button("🧭 Overview", key="overview_open"):
-            _overview_dialog()
+    return finish
 
 
 # -------------------------------------------------------------------- credentials gate
@@ -210,16 +201,14 @@ def _render_isolated(render_fn, label: str, anim_key: str = "") -> None:
 # (tab label, renderer, animation container key).  One table instead of
 # hand-written calls, so adding or reordering a tab is a one-line change.
 #
-# The page is the Backlog table.  Everything specific to ONE Business Unit —
-# Detail, Coverage, Leakage, Trend — is in the window a click on its row opens
-# (`bu_popup`), so it is not a tab.  What stays a tab is what is not about one BU:
-# the Leakage ratios of all of them (Jira only, matched to TestRail through cases
-# already downloaded — the tab never calls TestRail), and the previous layout,
-# kept to the end so the new one can be checked against it.
-_SECTIONS = [
-    ("📋 Backlog",              backlog_tab.render_page,    "backlog_anim"),
-    ("🌍 Leakage · All BUs",    leakage_tab.render_all_bus, ""),
-]
+# The page is the Backlog table.  Everything specific to ONE Business Unit is in
+# the window a click on its row opens (`bu_popup`), so it is not a tab.  What would
+# be a tab is what is not about one BU, and today that is Leakage alone, switched
+# off (`features`): with a single section there is no tab bar to draw.
+_SECTIONS = [("📋 Backlog", backlog_tab.render_page, "backlog_anim")]
+if features.LEAKAGE:
+    from src.ui import leakage_tab  # noqa: E402
+    _SECTIONS.append(("🌍 Leakage · All BUs", leakage_tab.render_all_bus, ""))
 _LABELS = [label for label, _fn, _anim in _SECTIONS]
 
 
@@ -262,7 +251,7 @@ def _warm_up(cold: bool) -> None:
         # already warm used to be told "Dashboard loaded in 0 sec."
         if elapsed >= 2:
             st.toast(f"Dashboard loaded in {elapsed:.0f} sec.", icon="✅")
-        _mark_warm()
+        freshness.mark_ready()
     except Exception:  # noqa: BLE001
         logger.exception("Warm-up failed")
         st.warning("⚠️ Part of the data pre-load failed — sections will load "
@@ -286,22 +275,23 @@ def main() -> None:
             freshness.roll_over_if_new_day()
     except Exception:  # noqa: BLE001 — yesterday's numbers beat a blank page
         logger.exception("Daily rollover failed; serving the cached numbers")
-    cold = not _is_warm()
+    cold = not freshness.is_ready()
 
-    # Render the floating chat FIRST — Streamlit renders incrementally, so
-    # placing it here makes the FAB appear immediately, before the (slow) data
-    # fetches in the tab renders below.  `position: fixed` in the CSS handles the
-    # visual placement, so DOM order doesn't matter.
-    try:
-        with _timed("Dexter button"):
-            chat_assistant.render_floating_button()
-    except Exception:  # noqa: BLE001 — never let the chat break the app
-        logger.exception("Dexter's button failed to render")
+    if features.AI_ASSISTANT:
+        # Render the floating chat FIRST — Streamlit renders incrementally, so
+        # placing it here makes the FAB appear immediately, before the (slow) data
+        # fetches in the tab renders below.  `position: fixed` in the CSS handles
+        # the visual placement, so DOM order doesn't matter.
+        try:
+            with _timed("Dexter button"):
+                from src.ui import chat_assistant
+                chat_assistant.render_floating_button()
+        except Exception:  # noqa: BLE001 — never let the chat break the app
+            logger.exception("Dexter's button failed to render")
 
-    # NOTE on load UX: we create the tab bar FIRST (instant skeleton), then warm
-    # the whole cache inside the active tab below (not in a blocking pre-fetch
-    # before st.tabs(), which used to leave the tab area blank/white).  So the
-    # page chrome is visible immediately and the loader sits on the data area.
+    # NOTE on load UX: the page's chrome comes first (instant skeleton), then the
+    # whole cache is warmed where the data will be, not in a blocking pre-fetch
+    # before it, which used to leave the area blank.
 
     # ONE top bar — the brand on the left, the scope switch every tab reads on
     # the right.  Horizontal containers wrap, so a narrow window gets two tidy
@@ -315,23 +305,35 @@ def main() -> None:
                 _timed("Global filter"):
             global_filter.render()
 
+    scope, _ = global_filter.current()
+    if len(_SECTIONS) > 1:
+        # Wrap the tab bar in a relative-positioned zone so the utility bar can
+        # be pinned to its top-right (= the tab row), reliably level with the tabs.
+        with st.container(key="tabs_zone"), _timed("Utility bar + tab bar"):
+            finish_bar = _utility_bar(scope)
+            # LAZY tabs: only the selected one executes.  Streamlit otherwise runs
+            # every tab body on every interaction — measured live on 2026-09-26,
+            # 2.15 s per click with all caches warm, 87% of it in tabs nobody was
+            # looking at.  Switching tab now costs a rerun of that one tab instead
+            # of being free; every other click costs one tab instead of all of them.
+            tabs = st.tabs(_LABELS, key="section", on_change="rerun")
+        open_index = next((i for i, t in enumerate(tabs) if t.open), 0)
+        body = tabs[open_index]
+    else:
+        # One section: a tab bar with one tab is a choice nobody can make.
+        with _timed("Utility bar"):
+            finish_bar = _utility_bar(scope)
+        open_index, body = 0, st.container()
 
-    # Wrap the tab bar in a relative-positioned zone so the freshness label can
-    # be pinned to its top-right (= the tab row), reliably level with the tabs.
-    _scope_now, _ = global_filter.current()
-    with st.container(key="tabs_zone"), _timed("Freshness bar + tab bar"):
-        _freshness_label(_scope_now)
-        # LAZY tabs: only the selected one executes.  Streamlit otherwise runs
-        # every tab body on every interaction — measured live on 2026-09-26,
-        # 2.15 s per click with all caches warm, 87% of it in tabs nobody was
-        # looking at.  Switching tab now costs a rerun of that one tab instead
-        # of being free; every other click costs one tab instead of all of them.
-        tabs = st.tabs(_LABELS, key="section", on_change="rerun")
+    # With the numbers there (every run but the one that loads them) the bar comes
+    # first: left for last, it fades while a Business Unit's window is being drawn.
+    bar_first = not cold and freshness.read_at(scope) is not None
+    if bar_first:
+        finish_bar()
 
-    open_index = next((i for i, t in enumerate(tabs) if t.open), 0)
     label, render_fn, anim_key = _SECTIONS[open_index]
     try:
-        with tabs[open_index]:
+        with body:
             # The data every tab reads is warmed here, in whichever tab is on
             # screen, so the loader shows where the user is looking and the
             # page is never blank.  Data stays shared: switching tab renders,
@@ -343,9 +345,11 @@ def main() -> None:
         st.error(f"Unexpected error: {exc}")
         with st.expander("Traceback"):
             st.code(traceback.format_exc())
+    if not bar_first:
+        finish_bar()
 
-    # Pre-builds, only on the run that just loaded the data: on a warm session
-    # everything below is already built, and even cache hits cost a little.
+    # Pre-builds, only on the run that just loaded the data: once they are built
+    # they serve every session, and even cache hits cost a little.
     if cold:
         _prebuild()
 

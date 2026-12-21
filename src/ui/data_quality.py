@@ -5,14 +5,24 @@ the team gets an actionable clean-up list and the dashboard's numbers keep
 their credibility in front of management:
 
   1. **Baseline cases with no country token** — big_regr-labelled cases whose
-     `multi_countries` matches no BU on their suite (the C4414081 class):
-     they are invisible in every BU's baseline.
-  2. **Cases not attributable to any BU** — same token problem on the whole
-     (non-deprecated) universe of shared suites: counted by no one.
-  3. **Suspicious areas still holding cases** — sections named like
-     "to be deleted" / "[DELETE]" / "deprecated" that still contain active cases.
-  4. **Unknown baseline rows** — rows whose status says automated but that are
+     country field matches no BU on their suite (the C4414081 class):
+     they are invisible in every BU's baseline.  The field is the one the
+     baseline reads: `multi_countries`, or Java Country Coverage for
+     Microservices.
+  2. **Unknown baseline rows** — rows whose status says automated but that are
      not attributed to the BU's automated set (or carry no status at all).
+  3. **Counted, from an area to be deleted** — regression cases in a section named
+     like "to be deleted" / "[DELETE]" / "deprecated" that are still in the figures.
+  4. **Cases not attributable to any BU** — same token problem on the whole
+     (non-deprecated) universe of shared suites: counted by no one.
+  5. **Suspicious areas still holding cases** — those same sections, in full.
+  6. **Playwright migration to finish** — label and status fields that disagree.
+
+The first three change a figure on the page, and they are what the number in the
+utility bar counts; the rest is hygiene.  All six were added up until 2026-12-21,
+when a copy of the whole Superdrug suite parked under "[to be deleted]" in the
+Savers one took the total to 6,384 and buried the 26 cases worth opening.  For the
+same reason checks 1 and 4 leave out what already sits in an area to be deleted.
 
 Everything is derived from the frames the dashboard already caches — the scan
 adds ZERO TestRail calls.  Rendered as an expander at the bottom of the Backlog
@@ -31,6 +41,7 @@ import streamlit as st
 
 from ..bu_rules import ALL_RULES
 from ..freshness import DAY_TTL, computed_cache
+from .styles import section_title
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +64,7 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
     The country-token checks (1 & 2) only make sense where cases carry country
     tokens — Mobile App has no country dimension, so for that scope only the
     suspicious-areas and unknown-rows checks run."""
-    from .backlog_tab import _load_scope
+    from .backlog_tab import _load_scope, _pick_country_col
 
     raw, _auto, rules = _load_scope(scope)   # raw is already non-deprecated
     out: dict[str, pd.DataFrame] = {}
@@ -65,22 +76,29 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
         suite_tokens.setdefault(r.suite_id, set()).update(r.countries_filter or [])
         suite_bus.setdefault(r.suite_id, set()).add(r.bu)
 
-    has_cols = {"labels", "multi_countries", "suite_id", "case_id"} <= set(raw.columns)
+    # The field the baseline takes its countries from.  This check read
+    # `multi_countries` for every scope: on Microservices, whose baseline reads
+    # Java Country Coverage, it reported 40 cases left out where there were 398.
+    country_col = _pick_country_col(rules)
+    has_cols = {"labels", country_col, "suite_id", "case_id"} <= set(raw.columns)
+    in_dead_area = (raw["section_path"].fillna("").str.contains(_SUSPICIOUS_AREA_RE)
+                    if "section_path" in raw.columns
+                    else pd.Series(False, index=raw.index))
     no_token_rows, orphan_rows = [], []
     if not raw.empty and has_cols:
         for sid, all_toks in suite_tokens.items():
             if not all_toks:
                 continue                       # single-country suite: token-free by design
-            sub = raw[raw["suite_id"] == sid]
+            sub = raw[(raw["suite_id"] == sid) & ~in_dead_area]
             if sub.empty:
                 continue
             # `toks=all_toks` binds the loop variable at definition time.
-            unmatched = sub[~sub["multi_countries"].apply(
+            unmatched = sub[~sub[country_col].apply(
                 lambda mc, toks=all_toks: bool(_tokens(mc) & toks))]
             bus_lbl = " / ".join(sorted(suite_bus.get(sid, set())))
             # to_dict("records") instead of iterrows: shared suites can have
             # thousands of unmatched rows, and iterrows is ~100× slower.
-            cols = [c for c in ("case_id", "title", "multi_countries",
+            cols = [c for c in ("case_id", "title", country_col,
                                 "labels", "url") if c in unmatched.columns]
             for row in unmatched[cols].to_dict("records"):
                 labels = row.get("labels")
@@ -88,7 +106,7 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
                     "case_id":         int(row["case_id"]),
                     "title":           str(row.get("title", ""))[:80],
                     "suite":           f"{sid} ({bus_lbl})",
-                    "multi_countries": ", ".join(_tokens(row.get("multi_countries")))
+                    "countries":       ", ".join(sorted(_tokens(row.get(country_col))))
                                        or "(empty)",
                     "url":             row.get("url", ""),
                 }
@@ -100,36 +118,52 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
 
     # Suspicious areas still holding active cases.
     area_rows = []
-    if not raw.empty and "section_path" in raw.columns:
-        sus = raw[raw["section_path"].fillna("").str.contains(_SUSPICIOUS_AREA_RE)]
-        if not sus.empty:
-            grouped = (sus.groupby(["suite_id", "section_path"])["case_id"]
-                       .nunique().reset_index(name="cases"))
-            for _, row in grouped.iterrows():
-                bus_lbl = " / ".join(sorted(suite_bus.get(int(row["suite_id"]), set())))
-                area_rows.append({
-                    "suite":   f"{int(row['suite_id'])} ({bus_lbl})",
-                    "area":    str(row["section_path"]),
-                    "cases":   int(row["cases"]),
-                })
+    sus = raw[in_dead_area]
+    if not sus.empty:
+        grouped = (sus.groupby(["suite_id", "section_path"])["case_id"]
+                   .nunique().reset_index(name="cases"))
+        for _, row in grouped.iterrows():
+            bus_lbl = " / ".join(sorted(suite_bus.get(int(row["suite_id"]), set())))
+            area_rows.append({
+                "suite":   f"{int(row['suite_id'])} ({bus_lbl})",
+                "area":    str(row["section_path"]),
+                "cases":   int(row["cases"]),
+            })
     out["suspicious_areas"] = pd.DataFrame(area_rows)
 
-    # Unknown rows in the regression baseline.
-    unknown_rows = []
+    # Unknown rows in the regression baseline, and the cases it counts from an
+    # area that is to be deleted.
+    unknown_rows, dead_rows = [], []
+    dead = (sus.drop_duplicates("case_id")
+            .assign(case_id=lambda d: d["case_id"].astype(int)).set_index("case_id")
+            if not sus.empty else pd.DataFrame())
     from . import backlog_tab as bl
     loader = bl._mapp_backlog_data if scope == "mobile_app" else bl._backlog_data
     _summary, expanded_by_bu, _auto_by_bu = loader()
     for (bu, bu_scope), exp in expanded_by_bu.items():   # bu_scope: don't shadow `scope`
+        # The payload holds the Website's BUs and Microservices together: without
+        # this, each listed the other's rows among its own findings.
+        if bu_scope != scope:
+            continue
+        if not dead.empty:
+            counted = exp[exp["case_id"].astype(int).isin(dead.index)]
+            for cid, n in counted.groupby(counted["case_id"].astype(int)).size().items():
+                case = dead.loc[cid]
+                dead_rows.append({"bu": bu, "case_id": int(cid),
+                                  "title": str(case.get("title", ""))[:80], "rows": int(n),
+                                  "area": str(case["section_path"]),
+                                  "url": case.get("url", "")})
         unk = exp[exp["category"] == "unknown"] if "category" in exp.columns else exp.iloc[0:0]
         if not unk.empty:
             ids = sorted(unk["case_id"].astype(int).unique())
             unknown_rows.append({
-                "bu":       f"{bu} ({bu_scope})",
+                "bu":       bu,
                 "rows":     int(len(unk)),
                 "cases":    ", ".join(f"C{i}" for i in ids[:15])
                             + (" …" if len(ids) > 15 else ""),
             })
     out["unknown_rows"] = pd.DataFrame(unknown_rows)
+    out["counted_dead"] = pd.DataFrame(dead_rows)
 
     out["playwright_migration"] = _playwright_migration(raw)
 
@@ -362,42 +396,66 @@ def _unknown_workbook(bu: str, scope: str):
     return _build
 
 
-_CHECKS = [
-    ("baseline_no_token", "🚨 Baseline cases with no country token",
-     "big_regr cases whose `multi_countries` matches no BU on their suite — "
-     "invisible in EVERY baseline. Fix the field in TestRail."),
-    ("orphan_cases", "👻 Cases not attributable to any BU",
-     "Non-deprecated cases on shared suites with no matching country token — "
-     "counted by no BU anywhere in the dashboard."),
-    ("suspicious_areas", "🗑 Suspicious areas still holding cases",
-     "Sections named like 'to be deleted' / 'deprecated' that still contain "
-     "active cases — they pollute area breakdowns and coverage."),
-    ("playwright_migration", "🎭 Playwright migration to finish",
+# (key, title, what it means).  First the ones that change a figure on the page.
+_AFFECTS_FIGURES = [
+    ("baseline_no_token", "Regression cases in no figure",
+     "Labelled for the regression, but their country field (`multi_countries`; Java "
+     "Country Coverage on Microservices) matches no BU of the suite, so they are "
+     "counted nowhere. Fix the field in TestRail."),
+    ("unknown_rows", "Unknown baseline rows",
+     "The case is automated nowhere, yet no status explains it — an "
+     "automated-looking value in a field this BU's rules do not read, "
+     "a country field left empty, or no status at all.  (A case automated on "
+     "some other country/device counts as Partially Automated, not here.)"),
+    ("counted_dead", "Counted, from an area to be deleted",
+     "Regression cases in a section named like 'to be deleted' or 'deprecated': "
+     "they are in the figures until they are deleted or marked Deprecated."),
+]
+_HYGIENE = [
+    ("playwright_migration", "Playwright migration to finish",
      "Cases labelled `playwright` whose status fields disagree with the label: "
      "no automated status (so they count as Backlog, not Playwright), or a "
      "Testim status left behind by the migration."),
-    ("unknown_rows", "❓ Unknown baseline rows",
-     "Baseline rows whose case is automated NOWHERE, yet no status explains "
-     "them — an automated-looking value in a field this BU's rules do not read, "
-     "a country field left empty, or no status at all.  (A case automated on "
-     "some other country/device counts as Partially Automated, not here.)"),
+    ("orphan_cases", "Cases not attributable to any BU",
+     "Outside the regression, on shared suites, with no matching country — "
+     "counted by no BU anywhere in the dashboard."),
+    ("suspicious_areas", "Areas to be deleted that still hold cases",
+     "Sections named like 'to be deleted' or 'deprecated' with active cases in them."),
 ]
 
 
-def _has_baseline(scope: str) -> bool:
+def applies_to(scope: str) -> bool:
     """Whether *scope* is one the rules cover.  Martech is not: it reads one plan
     on another TestRail instance, with no case-level baseline to check.  Nor is
     the Next Gen beta, which reads BrowserStack."""
     return any(r.scope == scope for r in ALL_RULES)
 
 
+def cases_without_country(scope: str) -> int:
+    """How many regression cases of *scope* are in no figure because no country
+    can be read for them.  0 when the scan cannot say."""
+    try:
+        return len(_scan(scope)["baseline_no_token"])
+    except Exception:
+        logger.exception("Data-quality scan failed")
+        return 0
+
+
+def _affecting(data: dict[str, pd.DataFrame]) -> int:
+    """The findings that change a figure: cases left out, cases counted that are to
+    be deleted, and Unknown rows (a row per BU in that frame, so its own count)."""
+    unknown = data.get("unknown_rows", pd.DataFrame())
+    return (len(data.get("baseline_no_token", ())) + len(data.get("counted_dead", ()))
+            + (int(unknown["rows"].sum()) if not unknown.empty else 0))
+
+
 def finding_count(scope: str = "website") -> int | None:
-    """How many hygiene findings this scope has — None when it can't be computed
-    (e.g. the data isn't warm yet).  Used to badge the utility-bar label."""
-    if not _has_baseline(scope):
+    """How many findings touch a figure of this scope — None when it can't be
+    computed (e.g. the data isn't warm yet).  The number beside "Data quality"."""
+    if not applies_to(scope):
         return None
     try:
-        return sum(len(df) for df in _scan(scope).values())
+        return _affecting(_scan(scope))
     except Exception:                                                   # noqa: BLE001
         logger.exception("Data-quality count failed")
         return None
@@ -419,7 +477,7 @@ def _unknown_downloads(df: pd.DataFrame, scope: str) -> None:
     with st.container(key=f"dq_unk_row_{scope}", horizontal=True,
                       vertical_alignment="center", gap="small"):
         for _, r in df.iterrows():
-            bu = str(r["bu"]).rsplit(" (", 1)[0]
+            bu = str(r["bu"])
             st.download_button(
                 f"⬇ {bu} · {int(r['rows']):,}",
                 _unknown_workbook(bu, scope),
@@ -440,7 +498,7 @@ def render_body(scope: str = "website") -> None:
         st.caption("These checks read the TestRail baseline. What is missing in "
                    "BrowserStack is listed in the Backlog tab.")
         return
-    if not _has_baseline(scope):
+    if not applies_to(scope):
         st.caption("These checks read the TestRail baseline. Martech has none: its "
                    "backlog is one plan, shown as it stands in the Backlog tab.")
         return
@@ -454,34 +512,46 @@ def render_body(scope: str = "website") -> None:
         st.caption("Could not run the hygiene checks right now.")
         return
 
-    st.caption(
-        "TestRail hygiene checks computed from the data already loaded "
-        "(no extra API calls). Fixing these keeps every number above credible."
-    )
-    total = sum(len(df) for df in data.values())
-    if not total:
-        st.success("No hygiene issues detected 🎉")
+    if not any(len(df) for df in data.values()):
+        st.success("Nothing to fix in TestRail.")
         return
 
     frames_for_csv: list[pd.DataFrame] = []
-    for key, title, desc in _CHECKS:
-        df = data.get(key)
-        if df is None or df.empty:
-            continue
-        st.markdown(f"**{title}** · {len(df)}")
-        st.caption(desc)
-        col_cfg = {}
-        if "url" in df.columns:
-            col_cfg["url"] = st.column_config.LinkColumn(
-                "Open", display_text="↗", width="small")
-        st.dataframe(df, width="stretch", hide_index=True, column_config=col_cfg)
-        if key == "unknown_rows":
-            _unknown_downloads(df, scope)
-        frames_for_csv.append(df.assign(check=key))
+
+    def show(checks: list[tuple[str, str, str]]) -> None:
+        for key, title, desc in checks:
+            df = data.get(key)
+            if df is None or df.empty:
+                continue
+            n = int(df["rows"].sum()) if key == "unknown_rows" else len(df)
+            st.markdown(f"**{title}** · {n:,}")
+            st.caption(desc)
+            cfg = {"url": st.column_config.LinkColumn("Open", display_text="↗", width="small"),
+                   "case_id": st.column_config.NumberColumn("Case", format="%d"),
+                   **{c: st.column_config.Column(c.replace("_", " ").capitalize())
+                      for c in df.columns if c not in ("url", "case_id", "bu")},
+                   "bu": st.column_config.TextColumn("BU")}
+            # The way into TestRail next to the case it opens: last, it was past the
+            # panel's right edge.
+            lead = [c for c in ("bu", "case_id", "url") if c in df.columns]
+            st.dataframe(df, width="stretch", hide_index=True,
+                         column_order=lead + [c for c in df.columns if c not in lead],
+                         column_config={k: v for k, v in cfg.items() if k in df.columns})
+            if key == "unknown_rows":
+                _unknown_downloads(df, scope)
+            frames_for_csv.append(df.assign(check=key))
+
+    n = _affecting(data)
+    section_title(f"Changing a figure on this page · {n:,}" if n
+                  else "Nothing changes a figure on this page", top=0)
+    show(_AFFECTS_FIGURES)
+    if any(not data.get(k, pd.DataFrame()).empty for k, _t, _d in _HYGIENE):
+        section_title("Hygiene, with no effect on the figures", top=10)
+        show(_HYGIENE)
 
     combined = pd.concat(frames_for_csv, ignore_index=True)
     st.download_button(
-        "⬇️ Download clean-up list (CSV)",
+        "⬇ Clean-up list (CSV)",
         combined.to_csv(index=False).encode("utf-8"),
         file_name=f"testrail_data_quality_{scope}.csv",
         mime="text/csv",

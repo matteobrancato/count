@@ -57,7 +57,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from .. import automation_save, jira_client
+from .. import automation_save, freshness, jira_client
 from .. import testrail_client as tr
 from ..bu_rules import (
     ALL_RULES,
@@ -75,11 +75,14 @@ from ..bu_rules import (
 )
 from ..freshness import DAY_TTL, computed_cache
 from ..rules_engine import _apply_framework_precedence, evaluate_rules
-from . import bu_popup, choice, global_filter, martech_tab, nextgen_bs_tab
+from . import bu_popup, choice, data_quality, global_filter, martech_tab, nextgen_bs_tab
 from .styles import (
+    BACKLOG_OK_PCT,
     COLORS,
     COVERAGE_TARGET,
+    COVERAGE_WARN,
     coverage_health,
+    health_ink,
     section_title,
     stat_card,
 )
@@ -815,7 +818,7 @@ def _stats(expanded: pd.DataFrame, auto: pd.DataFrame) -> dict:
         "to_be_updated":   n_tbu,    "u_tbu":     u_tbu,
         "tbu_automated":   tbu_auto,
         "not_applicable":  n_na,     "u_na":      u_na,
-        "unknown":         n_unk,
+        "unknown":         n_unk,    "u_unk":     _u("unknown"),
         "cov_total":       n_auto / total        * 100 if total        else 0.0,
         "cov_automatable": n_auto / automatable  * 100 if automatable  else 0.0,
         # Coverage with the partial gaps taken out of the baseline: a test
@@ -1019,12 +1022,12 @@ def _small_nr_cases(scope: str) -> set[int]:
 
     A SUBSET marker: every case carrying it is already in the big_regr
     baseline, so this never adds rows — it only narrows the ones already there.
+
+    A failure raises, here and in `_smoke_cases`.  Both used to answer with an
+    empty set, which the cache then kept until the next morning: one refused
+    request and the page said "no case has priority Highest in TestRail" all day.
     """
-    try:
-        raw, _auto, _rules = _load_scope(scope)
-    except Exception:                                                   # noqa: BLE001
-        logger.exception("Small NR membership unavailable for %s", scope)
-        return set()
+    raw, _auto, _rules = _load_scope(scope)
     if raw.empty or "small_nr" not in raw.columns:
         return set()
     return set(raw.loc[raw["small_nr"].fillna(False), "case_id"].astype(int))
@@ -1035,11 +1038,7 @@ def _smoke_cases(scope: str) -> set[int]:
     """Case IDs with priority Highest: Smoke is the regression baseline's
     Highest cases (Matteo, 2026-10-02) — a SUBSET, like Small NR.  "Highest"
     is matched the way the Overview's Smoke Suite matches it."""
-    try:
-        raw, _auto, _rules = _load_scope(scope)
-    except Exception:
-        logger.exception("Smoke membership unavailable for %s", scope)
-        return set()
+    raw, _auto, _rules = _load_scope(scope)
     if raw.empty or "priority_label" not in raw.columns:
         return set()
     highest = raw["priority_label"].fillna("").astype(str).str.lower().str.contains("highest")
@@ -1182,23 +1181,25 @@ def _mapp_backlog_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFra
 
 
 # ── detail view ───────────────────────────────────────────────────────────────
-# Backlog (pure backlog rows) is "healthy" while it stays under this share of the
-# baseline Total.  Under → green ▼, over → red ▲.
-_BACKLOG_THRESHOLD_PCT = 3.0
+def _backlog_health(backlog: int, total: int) -> tuple[float, bool]:
+    """(the Backlog as a % of the baseline Total, whether it is over the agreed
+    share).  Judged on the figure as it is SHOWN, one decimal: Superdrug's 70 of
+    2,322 is 3.0146%, and a "3.0%" in red beside a "3% is healthy" rule is a
+    dashboard contradicting itself (seen live, 2026-12-21)."""
+    pct = round(backlog / total * 100, 1) if total else 0.0
+    return pct, pct > BACKLOG_OK_PCT
 
 
 def _backlog_badge_html(backlog: int, total: int) -> str:
     """Inline green/red health pill: Backlog as a % of the baseline Total."""
-    pct   = (backlog / total * 100) if total else 0.0
-    over  = pct > _BACKLOG_THRESHOLD_PCT
-    color = COLORS["danger"] if over else COLORS["success"]
+    pct, over = _backlog_health(backlog, total)
+    color = health_ink(COLORS["danger"] if over else COLORS["success"])
     bg    = "#FCE7E7" if over else "#E6F6EC"
     arrow = "▲" if over else "▼"
     return (
-        f"<span style='display:inline-flex;align-items:center;gap:4px;padding:3px 9px;"
-        f"border-radius:999px;background:{bg};color:{color};font-size:11px;font-weight:700;"
-        f"line-height:1' title='Backlog is {pct:.1f}% of the baseline Total "
-        f"(threshold {_BACKLOG_THRESHOLD_PCT:.0f}%).'>{arrow} {pct:.1f}%</span>"
+        f"<span class='pill' style='background:{bg};color:{color}' "
+        f"title='Backlog is {pct:.1f}% of the baseline Total "
+        f"(threshold {BACKLOG_OK_PCT:.0f}%).'>{arrow} {pct:.1f}%</span>"
     )
 
 
@@ -1242,6 +1243,7 @@ def _baseline_pivot(expanded: pd.DataFrame, key_prefix: str) -> None:
         "partially_automated":  "Partially Automated",
         "to_be_updated":  "To be Updated",
         "not_applicable": "Not Applicable",
+        "unknown":        "Unknown",
     }).fillna("Other")
 
     available = ["Country", "Device"]
@@ -1277,7 +1279,7 @@ def _baseline_pivot(expanded: pd.DataFrame, key_prefix: str) -> None:
         st.error(f"Pivot error: {exc}")
 
 
-# The six tiles that offer an export, as (category, label).  Nothing in the
+# The tiles that offer an export, as (category, label).  Nothing in the
 # render reads this list — the tiles are built from `_stats` — so it is the
 # CONTRACT the tests hold the tiles to: every entry here must be a category the
 # classifier can produce and `_csv_writer` can serialise.  Add a tile, add it
@@ -1290,6 +1292,7 @@ _EXPORT_CATEGORIES = [
     ("partially_automated", "Partially Automated"),
     ("to_be_updated",       "To be Updated"),
     ("not_applicable",      "Not Applicable"),
+    ("unknown",             "Unknown"),
 ]
 
 
@@ -1387,20 +1390,22 @@ def _evidence_frame(expanded: pd.DataFrame, scope: str,
                  "multi_countries", "country_coverage",
                  "testim_country_coverage", "java_country_coverage",
                  "playwright_country_coverage"]
-    meta_by_case: dict[int, dict] = {}
-    meta = pd.DataFrame(columns=["case_id"])
-    try:
-        raw, _auto, _rules = _load_scope(scope)     # cache hit, no TestRail call
-        cols = ([c for c in base_cols if c in raw.columns]
-                + [c for c in raw.columns if c.startswith("status_")])
-        meta = raw[cols].drop_duplicates("case_id").copy()
-        meta["case_id"] = meta["case_id"].astype(int)
-        meta_by_case = meta.set_index("case_id").to_dict("index")
-        # `device` here is the TestRail field, not the expanded row's device.
-        meta = meta.rename(columns={"device": "device_field"})
-    except Exception:                                                   # noqa: BLE001
-        # The export still ships its rows, just without the case metadata.
-        logger.exception("Evidence export: case metadata join failed (%s)", scope)
+    # A failure raises (see `_tile_evidence`): rows without the fields they were
+    # decided by would be a file that explains nothing, cached for the day.
+    raw, _auto, _rules = _load_scope(scope)         # cache hit, no TestRail call
+    cols = ([c for c in base_cols if c in raw.columns]
+            + [c for c in raw.columns if c.startswith("status_")])
+    # This BU's cases only.  Every case of the scope used to become a dict here,
+    # 46,860 of them to explain the 2,000 of one BU: nine tenths of what the first
+    # click on a BU waited for (measured 2026-12-21).
+    wanted = set(expanded["case_id"].astype(int))
+    meta = raw.loc[raw["case_id"].astype(int).isin(wanted), cols]
+    meta = meta.drop_duplicates("case_id").copy()
+    meta["case_id"] = meta["case_id"].astype(int)
+    meta_by_case = (meta.set_index("case_id")[[c for c in cols if c.startswith("status_")]]
+                    .to_dict("index"))
+    # `device` here is the TestRail field, not the expanded row's device.
+    meta = meta.rename(columns={"device": "device_field"})
 
     out = expanded[["case_id", "country_label", "device", "category"]].copy()
     out["Framework"] = _row_frameworks(expanded, auto).to_numpy()
@@ -1525,9 +1530,27 @@ def _category_rows(expanded: pd.DataFrame, category: str,
     return _rows_for_category(_evidence_frame(expanded, scope), category)
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
 def _tile_evidence(bu: str, scope: str, run: str = RUN_BIG) -> pd.DataFrame:
-    """The evidence behind a BU's tiles, built once per BU and refresh.
+    """The evidence behind a BU's tiles, or an empty frame when it cannot be
+    built — the tiles then show their numbers without a download, on this run
+    only, because the failure is not what gets cached.
+
+    The arguments always reach the cache as three positional ones.  Streamlit
+    builds its key from the arguments as they are PASSED: `(bu, scope)` and
+    `(bu, scope, "Big No-Regression")` were two entries, so the background
+    pre-build filled one and every click asked for the other.  Measured live on
+    2026-12-21: 4.9 s to open a BU for the first time, 1.1 s after that.
+    """
+    try:
+        return _build_tile_evidence(bu, scope, run)
+    except Exception:
+        logger.exception("Tile evidence unavailable for %s (%s)", bu, scope)
+        return pd.DataFrame()
+
+
+@computed_cache(ttl=DAY_TTL, show_spinner=False)
+def _build_tile_evidence(bu: str, scope: str, run: str) -> pd.DataFrame:
+    """The frame behind `_tile_evidence`, built once per BU, run and refresh.
 
     Only the FRAME is cached.  Turning it into CSV bytes is left to the download
     button's deferred callable (see `_csv_writer`), so a category nobody clicks
@@ -1546,11 +1569,7 @@ def _tile_evidence(bu: str, scope: str, run: str = RUN_BIG) -> pd.DataFrame:
     on this source like every cached function: changed with the Mobile App
     rows on 2026-10-06 so the files follow the new counts at once.
     """
-    try:
-        _summary, expanded_by_bu, auto_by_bu = _run_data(run, scope)
-    except Exception:                                                   # noqa: BLE001
-        logger.exception("Tile evidence unavailable for %s (%s)", bu, scope)
-        return pd.DataFrame()
+    _summary, expanded_by_bu, auto_by_bu = _run_data(run, scope)
     return _evidence_frame(expanded_by_bu.get((bu, scope)), scope, bu,
                            auto=auto_by_bu.get((bu, scope)),
                            sanity=run in (RUN_PS, RUN_EXT) and scope != "mobile_app")
@@ -1566,6 +1585,7 @@ _STATUS_PREDICATE = {
     "to_be_updated":       "To be updated",
     "in_progress":         "In progress",
     "not_applicable":      "{na}",
+    "unknown":             "empty, or a value none of this BU's rules can use",
 }
 
 # The parts of a category TestRail's filters cannot express.  Naming them is the
@@ -1596,6 +1616,10 @@ _NOT_EXPRESSIBLE = {
         "some of these rows also carry an automated value elsewhere.",
     ],
     "not_applicable": [],
+    "unknown": [
+        "No status explains these rows and the case is automated nowhere.  The "
+        "reason for each one is in Data quality, under Unknown baseline rows.",
+    ],
 }
 
 
@@ -1814,39 +1838,67 @@ def _summary_saves(display: pd.DataFrame, scope: str,
     return saves, unit
 
 
-def _automation_save_line(bu: str, scope: str, s: dict,
-                          expanded: pd.DataFrame | None = None) -> None:
+def _panel_html(title: str, note: str, figure: str, unit: str,
+                facts: list[tuple[str, str]], bar: str = "", color: str = "") -> str:
+    """One headline figure with the ones that qualify it under it.  The coverage
+    and the Automation save were two lines of bold text and 11px code chips: the
+    figure this window is opened for was the smallest thing in it."""
+    items = "".join(f"<div><dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd></div>"
+                    for k, v in facts)
+    return (
+        f"<section class='panel'><h4>{html.escape(title)}"
+        + (f"<small>{html.escape(note)}</small>" if note else "")
+        + f"</h4><p class='panel-figure'><b{f' style=color:{color}' if color else ''}>"
+          f"{html.escape(figure)}</b>"
+        + (f"<span>{html.escape(unit)}</span>" if unit else "")
+        + f"</p>{bar}<dl>{items}</dl></section>")
+
+
+def _coverage_panel_html(s: dict) -> str:
+    """The BU's coverage over the WHOLE baseline, against the target, and the two
+    other readings of it, each under its full name so that neither can be quoted as
+    "the coverage"."""
+    cov = s["cov_total"]
+    _dot, color = coverage_health(cov)
+    facts = [("Coverage vs Automatable", f"{s['cov_automatable']:.1f}%")]
+    # Only where there ARE partial gaps — everywhere else it repeats Coverage to
+    # the decimal, and a duplicated number reads as a broken one.
+    if s["partially_automated"]:
+        facts.append(("Coverage excluding Partially Automated",
+                      f"{s['cov_ex_partial']:.1f}%"))
+    facts.append(("Not Applicable", f"{s['na_pct']:.1f}%"))
+    bar = (f"<div class='panel-bar'><div class='cov-track'><div class='cov-fill' "
+           f"style='width:{min(cov, 100):.1f}%;background:{color}'></div></div>"
+           f"<i style='left:{COVERAGE_TARGET:.0f}%' title='{COVERAGE_TARGET:.0f}% target'>"
+           f"</i></div>")
+    return _panel_html("Coverage", f"target {COVERAGE_TARGET:.0f}%", f"{cov:.1f}%",
+                       f"{s['automated']:,} of {s['total']:,} rows", facts, bar,
+                       health_ink(color))
+
+
+def _automation_save_html(bu: str, scope: str, s: dict,
+                          expanded: pd.DataFrame | None = None) -> str:
     """The manual effort automation saves per release cycle, and what the
-    backlog would add (see `src/automation_save.py`).  Same one-line shape as
-    the coverage line."""
+    backlog would add (see `src/automation_save.py`)."""
     cfg = automation_save.config_for(bu, scope)
     if cfg.coefficient is None:
-        st.caption(f"⏱ **Automation save** — no coefficient configured for "
-                   f"{html.escape(bu)} yet.")
-        return
+        return (f"<section class='panel panel-empty'><h4>Automation save</h4>"
+                f"<p>No coefficient configured for {html.escape(bu)} yet.</p></section>")
     sv = automation_save.compute(cfg.coefficient, s["automated"],
                                  s["backlog"] + s.get("in_progress", 0),
                                  s["total"], _automated_by_device(expanded))
     f = automation_save.fmt
     noun = "configuration" if sv.backlog == 1 else "configurations"
-    per = f"**Per configuration** `{automation_save.fmt_coefficient(sv.coefficient)}`"
-    if cfg.is_default:
-        # Said out loud: a reader must not take the shared default for a
-        # figure measured on this BU.
-        per += " (default)"
-    saved = (", ".join(f"{d} `{f(v)}`" for d, v in sv.by_device) if sv.by_device
-             else f"`{f(sv.saved)}`")
-    parts = [
-        f"**⏱ Automation save:** {saved} saved",
-        f"**Manual effort, all tests** `{f(sv.effort)}`",
-        f"**Backlog would add** `+{f(sv.backlog_gain)}` ({sv.backlog:,} {noun})",
-        per,
+    facts = [(d, f(v)) for d, v in sv.by_device] if len(sv.by_device) > 1 else []
+    facts += [
+        (f"Backlog would add ({sv.backlog:,} {noun})", f"+{f(sv.backlog_gain)}"),
+        # Said out loud: a reader must not take the shared default for a figure
+        # measured on this BU.
+        ("Per configuration" + (" (default)" if cfg.is_default else ""),
+         automation_save.fmt_coefficient(sv.coefficient)),
     ]
-    # Unit and date in a small ⓘ at the end of the line: needed to read the
-    # figures right, not worth a third of the line's width on every visit.
-    context = _save_context(cfg)
-    st.markdown(" &nbsp;·&nbsp; ".join(parts), unsafe_allow_html=True,
-                help=f"Figures in {context}." if context else None)
+    return _panel_html("Automation save", _save_context(cfg), f(sv.saved),
+                       f"of {f(sv.effort)} manual effort for all tests", facts)
 
 
 def _tile_file_name(bu: str, run: str, label: str) -> str:
@@ -1895,17 +1947,23 @@ def _detail_view(
          s["partially_automated"], s["u_part"], ""),
         ("to_be_updated", "To be Updated", s["to_be_updated"], s["u_tbu"], ""),
         ("not_applicable", "Not Applicable", s["not_applicable"], s["u_na"], ""),
+        ("unknown", "Unknown", s["unknown"], s["u_unk"], ""),
     ]
-    # In Progress is a tile only where there is something in progress — as in the
-    # table, where its column and its line appear only when it occurs.  A row of
-    # tiles that always carried a zero would be noise for every BU without one.
-    tiles = [t for t in tiles if t[0] != "in_progress" or t[2]]
+    # In Progress and Unknown are tiles only where there is something in them — as
+    # in the table, where they appear only when they occur.  A row of tiles that
+    # always carried a zero would be noise for every BU without one; leaving
+    # Unknown out where it is NOT zero, as this row did until 2026-12-21, made the
+    # tiles of Watsons Turkey add up to four less than their own Total.
+    tiles = [t for t in tiles if t[0] not in ("in_progress", "unknown") or t[2]]
     key_base = re.sub(r"[^A-Za-z0-9]+", "_",
                       f"{scope}_{bu}_{RUNS.index(run) if run in RUNS else 0}")
     evidence = _tile_evidence(bu, scope, run)     # cached: one build per run and refresh
     for col, (cat, label, n, u, badge) in zip(st.columns(len(tiles)), tiles):
         with col.container(key=f"tile_{key_base}_{cat}"):
-            stat_card(st, label, n, u, badge_html=badge)
+            # "Partially" on the card, as in the table: the full name is wider than
+            # one of eight cards.  The file it downloads keeps it.
+            stat_card(st, "Partially" if cat == "partially_automated" else label,
+                      n, u, badge_html=badge)
             # The row count comes from the tile's own number instead of being
             # counted back out of the CSV — the file no longer exists at render
             # time, and the two were always the same figure anyway.
@@ -1922,44 +1980,30 @@ def _detail_view(
                 key=f"dl_{key_base}_{cat}",
             )
 
-
-    # ── Coverage line (with N/A %) ────────────────────────────────────────────
-    # The third figure appears only where there ARE partial gaps — everywhere
-    # else it repeats Coverage to the decimal, and a duplicated number reads as
-    # a broken one.
-    cov_parts = [
-        f"**Coverage:** `{s['cov_total']:.1f}%`",
-        f"**Coverage vs Automatable:** `{s['cov_automatable']:.1f}%`",
-    ]
-    if s["partially_automated"]:
-        cov_parts.append("**Coverage excluding Partially Automated:** "
-                         f"`{s['cov_ex_partial']:.1f}%`")
-    cov_parts.append(f"**Not Applicable:** `{s['na_pct']:.1f}%`")
-    st.markdown(" &nbsp;·&nbsp; ".join(cov_parts), unsafe_allow_html=True)
-
+    # ── Coverage, and what it saves ───────────────────────────────────────────
     # The time save is measured on the regression the BU runs, so it is shown
     # against that baseline only — never beside Small NR or Production Sanity,
     # where its coefficient would be divided by the wrong count.
+    panels = _coverage_panel_html(s)
     if run == RUN_BIG:
-        _automation_save_line(bu, scope, s, expanded)
-
-    st.divider()
+        panels += _automation_save_html(bu, scope, s, expanded)
+    st.markdown(f"<div class='panels'>{panels}</div>", unsafe_allow_html=True)
 
     # ── Row 2: Framework breakdown ────────────────────────────────────────────
     frameworks = _framework_cards(s)
     if frameworks:
         section_title("Automated by Framework")
-        # With a single framework the shares would read "100%", which the card
-        # above already says — the panel earns its space only when there is a
-        # split to explain.  Column count stays at 3 so the cards keep the same
-        # width from one BU to the next.
-        show_shares = len(frameworks) > 1
-        cols = st.columns(max(3, len(frameworks) + (1 if show_shares else 0)))
+        # Each card carries its share of the Automated rows.  With a single
+        # framework it would read "100%", which the card already says.  At least
+        # three columns, so the cards keep the same width from one BU to the next.
+        cols = st.columns(max(3, len(frameworks)))
         for col, (name, n, u) in zip(cols, frameworks):
+            share = (f"<span class='pill pill-quiet'>{n / s['automated'] * 100:.1f}%</span>"
+                     if len(frameworks) > 1 and s["automated"] else "")
             # Clickable like the tiles above: the file holds this framework's
             # rows, filtered by the same function that counted them.
             with col.container(key=f"tile_{key_base}_fw_{name.lower()}"):
-                _stat_card(st, name, n, u)
+                _stat_card(st, name, n, u, badge_html=share)
                 if evidence.empty:
                     continue
                 st.download_button(
@@ -1972,22 +2016,6 @@ def _detail_view(
                     key=f"dl_{key_base}_fw_{name.lower()}",
                 )
 
-        if show_shares:
-            # `<br>` as a SEPARATOR, not a suffix: the caption that used to sit
-            # under the last percentage is gone, so a trailing break would leave
-            # a blank line hanging off the panel.
-            shares = "<br>".join(
-                f"{name} &nbsp;<b>"
-                f"{(n / s['automated'] * 100 if s['automated'] else 0.0):.1f}%</b>"
-                for name, n, _ in frameworks
-            )
-            cols[len(frameworks)].markdown(
-                f"<div style='padding-top:8px;font-size:13px;color:{COLORS['text']}'>"
-                f"{shares}</div>",
-                unsafe_allow_html=True,
-            )
-        st.divider()
-
     # ── Pivot ─────────────────────────────────────────────────────────────────
     bu_key  = bu.lower().replace(" ", "_")
     run_key = RUNS.index(run) if run in RUNS else 0
@@ -1995,7 +2023,6 @@ def _detail_view(
     # widget state and a Country/Device choice made on one would silently
     # reappear on another, over different rows.
     _baseline_pivot(expanded, key_prefix=f"bl_{bu_key}_{scope}_{run_key}")
-
 
 
 # ── render ────────────────────────────────────────────────────────────────────
@@ -2007,14 +2034,28 @@ def _backlog_pct_html(backlog: int, total: int) -> str:
     """
     if not total:
         return ""
-    pct   = backlog / total * 100
-    over  = pct > _BACKLOG_THRESHOLD_PCT
-    color = COLORS["danger"] if over else COLORS["success"]
+    pct, over = _backlog_health(backlog, total)
+    color = health_ink(COLORS["danger"] if over else COLORS["success"])
     return (
         f"<span class='bl-pct' style='color:{color}' "
         f"title='Backlog is {pct:.1f}% of the baseline Total "
-        f"(healthy \u2264 {_BACKLOG_THRESHOLD_PCT:.0f}%).'>{pct:.1f}%</span>"
+        f"(healthy \u2264 {BACKLOG_OK_PCT:.0f}%).'>{pct:.1f}%</span>"
     )
+
+
+def _legend_html(backlog: bool) -> str:
+    """What the colours of the table mean, both of them: the coverage bands were
+    spelled out while the green and red percentage in Outstanding was left to be
+    guessed.  *backlog* only where the table draws that figure."""
+    def dot(color: str, text: str) -> str:
+        return f"<i style='background:{COLORS[color]}'></i>{text}"
+
+    parts = ["<b>Coverage</b>" + dot("success", f"≥ {COVERAGE_TARGET:.0f}%")
+             + dot("warning", f"≥ {COVERAGE_WARN:.0f}%") + dot("danger", "below")]
+    if backlog:
+        parts.append("<b>Backlog</b>" + dot("success", f"≤ {BACKLOG_OK_PCT:.0f}% of total")
+                     + dot("danger", "above"))
+    return "".join(f"<span class='rag'>{p}</span>" for p in parts)
 
 
 def _save_figures(sv: automation_save.Saving) -> str:
@@ -2117,9 +2158,8 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
         # The bar, the colour and the big figure are on coverage EXCLUDING the
         # partial gaps: the question this table is read for is "how are we doing
         # on the tests we have started".  The coverage over the whole baseline —
-        # the figure the Coverage tab and Dexter
-        # show — stays underneath in grey, so the two can never be confused and
-        # the table still reconciles with the rest of the app.
+        # the figure the Business Unit's window opens on — stays underneath, so the
+        # two can never be confused and the table still reconciles with the rest.
         real = float(r["Coverage %"])
         cov  = float(r.get("Coverage excl. Partially %", real) or real)
         _dot, color = coverage_health(cov)
@@ -2176,16 +2216,20 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
         # hovers for.  The words mirror the header ("excl. Partially").
         ex_html = ""
         if abs(real - cov) >= 0.05:
+            # In its own health colour: Marionnaud leads in green at 86.7% and is
+            # at 67.2% over everything it has to cover, an amber figure that grey
+            # small print let pass as a footnote to a green one.
+            ink = health_ink(coverage_health(real)[1])
             ex_html = (
                 f"<span class='cov-ex' title='Coverage over the WHOLE baseline, "
-                f"partial gaps included — the figure the Coverage "
-                f"tab and Dexter show.'>incl. Partially {real:.1f}%</span>"
+                f"partial gaps included — the figure the Business Unit&#39;s window "
+                f"opens on.'>incl. Partially <b style='color:{ink}'>{real:.1f}%</b></span>"
             )
         cov_cell = (
             f'<td class="l"><div class="cov-wrap">'
             f'<div class="cov-track"><div class="cov-fill" '
             f'style="width:{min(cov, 100):.0f}%;background:{color}"></div></div>'
-            f'<span class="cov-val" style="color:{color}">{cov:.1f}%</span>'
+            f'<span class="cov-val" style="color:{health_ink(color)}">{cov:.1f}%</span>'
             f'</div>{ex_html}</td>'
         )
         if not int(r["Total"]):
@@ -2263,10 +2307,43 @@ def _load_run(run: str, scope: str):
     return summary, expanded_by_bu, auto_by_bu
 
 
+def _table_file_name(scope: str, run: str) -> str:
+    """"automation_baseline_website_smoke_2026-12-21.csv": the run and the day of
+    the data.  Every run used to download under one name, so a Production Sanity
+    table and the regression's were told apart only by opening them."""
+    slug = re.sub(r"[^a-z0-9]+", "_", run.lower()).strip("_")
+    return (f"automation_baseline_{scope}_{slug}_"
+            f"{freshness.business_day(freshness.stamp()):%Y-%m-%d}.csv")
+
+
+def _scope_note(scope: str, expanded_by_bu: dict) -> str:
+    """What a reader must know before any figure of *scope*, or "".
+
+    Microservices, on both counts found on 2026-12-21.  The project moved to
+    BrowserStack on 30 November 2026 and TestRail has stood still since: the page
+    said so only in the beta section next door, while this one led with 99.0% in
+    green under a date of today.  And that 99.0% is measured on the 122 cases that
+    state a country, of the 520 that carry the regression labels.
+    """
+    if scope != "next_gen":
+        return ""
+    note = ("These figures are **no longer updated**: the project moved to BrowserStack "
+            "on 30 November 2026.")
+    counted = sum(e["case_id"].nunique() for (_bu, sc), e in expanded_by_bu.items()
+                  if sc == scope)
+    left_out = data_quality.cases_without_country(scope)
+    if left_out:
+        note += (f" They cover {counted:,} of the {counted + left_out:,} regression cases, "
+                 f"the ones with a Java Country Coverage in TestRail.")
+    return note
+
+
 def _open_bu(scope: str, bu: str, run: str) -> None:
     """Open the window of the BU whose row was clicked, on the run the table is
-    showing."""
+    showing — in its Detail and, where Coverage has that run too, in Coverage."""
+    from . import coverage_tab  # it imports this module as well
     st.session_state[f"bl_run_{scope}_bu"] = run
+    coverage_tab.start_on(scope, bu, run)
     bu_popup.open_for(scope, bu)
 
 
@@ -2288,8 +2365,7 @@ def render_page() -> None:
 @st.fragment
 def render() -> None:
     """The Backlog tab: every Business Unit side by side.  A click on a BU opens
-    its window — Detail, Coverage, Leakage, Trend (`bu_popup`).  Drawn by
-    `render_page`, which owns the click."""
+    its window (`bu_popup`).  Drawn by `render_page`, which owns the click."""
     # Taken first, whatever happens below: a BU handed over and not opened (an
     # error before the table) must not open a window on some later run.
     picked = bu_popup.take_handed_over()
@@ -2302,11 +2378,15 @@ def render() -> None:
     if scope == "next_gen_bs":
         nextgen_bs_tab.render()
         return
+    note = st.container()          # above the picker, filled once the run is loaded
     run = _run_picker(scope)
     loaded = _load_run(run, scope)
     if loaded is None:
         return
     summary, expanded_by_bu, _auto = loaded
+    if text := _scope_note(scope, expanded_by_bu if run == RUN_BIG
+                           else _run_data(RUN_BIG, scope)[1]):
+        note.warning(text, icon="⏸️")
 
     # ── Summary table ─────────────────────────────────────────────────────────
     # Scope-filter: Microservices is computed alongside Website (so the group
@@ -2337,9 +2417,13 @@ def render() -> None:
                 if col in display.columns]
 
     # Automation save rides on the regression it was measured on — never beside
-    # Small NR or Production Sanity (same rule as the detail line below).
+    # Small NR or Production Sanity (same rule as the panel in the window).  Where
+    # NO BU of the scope has a coefficient there is no column either: the Mobile App
+    # and Microservices showed "Not configured" on every row.
     saves, save_unit = (_summary_saves(display, scope, expanded_by_bu) if run == RUN_BIG
                         else (None, ""))
+    if saves is not None and not any(saves.values()):
+        saves, save_unit = None, ""
     export = display
     if saves is not None:
         suffix = f" ({save_unit})" if save_unit else ""
@@ -2366,7 +2450,7 @@ def render() -> None:
         # below: a block element collapses against Streamlit's -1rem markdown
         # margin and lands 8px below the legend it should be level with.
         section_title("All Business Units", top=0)
-        st.caption("Click a Business Unit to open its Detail, Coverage and Leakage.")
+        st.caption("Click a Business Unit to open its detail and coverage by area.")
     # Native horizontal flex row: legend and CSV share one optically centred
     # line, right-aligned against the table's right edge.
     with c_meta, st.container(
@@ -2376,19 +2460,13 @@ def render() -> None:
         # <span> (inline) rather than <div>: see the note in app.py's utility
         # bar — a block element collapses against Streamlit's -1rem markdown
         # margin and sits 8px below the row's centre.
-        st.markdown(
-            f'<span style="font-size:12px;color:{COLORS["muted"]};'
-            f'white-space:nowrap">'
-            f'🟢 ≥ {COVERAGE_TARGET:.0f}% &nbsp;·&nbsp; 🟡 ≥ 60% &nbsp;·&nbsp; '
-            f'🔴 below</span>',
-            unsafe_allow_html=True,
-        )
+        st.markdown(_legend_html(backlog="Backlog" in num_cols), unsafe_allow_html=True)
         st.download_button(
             "⬇ CSV",
             export.to_csv(index=False).encode("utf-8"),
-            file_name=f"automation_baseline_{scope}.csv",
+            file_name=_table_file_name(scope, run),
             mime="text/csv",
-            help="Download the table above, exactly as shown, as a CSV.",
+            help="Download the table above as a CSV.",
         )
     st.markdown(_summary_table_html(
         display, num_cols,

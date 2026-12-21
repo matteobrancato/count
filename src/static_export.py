@@ -35,7 +35,7 @@ import pandas as pd
 from . import testrail_client as tr
 from .bu_rules import ALL_RULES
 from .ui import backlog_tab as bl
-from .ui.styles import COLORS, coverage_health
+from .ui.styles import COLORS, coverage_health, health_ink
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).with_name("static_export.html")
@@ -112,9 +112,8 @@ def _backlog_share(backlog: int, total: int) -> tuple[float, str] | None:
     the backlog's share of the Total, green up to the agreed threshold."""
     if not total:
         return None
-    pct = backlog / total * 100
-    over = pct > bl._BACKLOG_THRESHOLD_PCT
-    return float(f"{pct:.1f}"), COLORS["danger"] if over else COLORS["success"]
+    pct, over = bl._backlog_health(backlog, total)
+    return pct, health_ink(COLORS["danger"] if over else COLORS["success"])
 
 
 def _run_entry(run: str, scope: str) -> dict | None:
@@ -151,6 +150,8 @@ def _run_entry(run: str, scope: str) -> dict | None:
         st_ = dict(zip(FIELDS, entry["stats"]))
         headline = st_["cov_ex_partial"]
         entry["cov_color"] = coverage_health(headline)[1]
+        entry["cov_ink"] = health_ink(entry["cov_color"])
+        entry["real_ink"] = health_ink(coverage_health(st_["cov_total"])[1])
         share = _backlog_share(st_["backlog"], st_["total"])
         if share:
             entry["backlog_share"], entry["backlog_color"] = share
@@ -180,8 +181,10 @@ def build_snapshot(now: datetime | None = None,
             elif left_out is not None:
                 left_out.append(f"{bl._SCOPE_DISPLAY.get(scope, 'Website')} / {run}")
         if runs:
+            # What the app says before the figures of a scope, word for word.
+            note = bl._scope_note(scope, bl._run_data(bl.RUN_BIG, scope)[1])
             scopes.append({"scope": bl._SCOPE_DISPLAY.get(scope, "Website"),
-                           "runs": runs})
+                           "note": note.replace("**", ""), "runs": runs})
     if not scopes:
         raise ExportError("No baseline rows at all: refusing to write an empty page.")
     now = (now or datetime.now(timezone.utc)).astimezone()

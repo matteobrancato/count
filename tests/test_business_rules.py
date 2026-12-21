@@ -1821,7 +1821,16 @@ class TestCoverageExPartialInSummary:
 
     def test_the_second_figure_says_what_it_is(self):
         """A bare second percentage under the headline reads as a typo."""
-        assert "incl. Partially 78.3%" in self._html([("ICI", 5713, 4472, 318)])
+        assert "incl. Partially <b style=" in self._html([("ICI", 5713, 4472, 318)])
+
+    def test_the_second_figure_wears_its_own_verdict(self):
+        """Marionnaud leads in green without its partial gaps and is amber over
+        everything it has to cover: in grey, that read as a footnote."""
+        from src.ui.styles import COLORS, health_ink
+        html_ = self._html([("Marionnaud", 5518, 3709, 1241)])
+        assert ">86.7%<" in html_ and f"color:{health_ink(COLORS['success'])}" in html_
+        second = html_[html_.index("cov-ex"):]
+        assert f"color:{health_ink(COLORS['warning'])}'>67.2%" in second
 
     def test_the_header_names_the_big_number(self):
         assert "Coverage excl. Partially" in self._html([("ICI", 5713, 4472, 318)])
@@ -2667,7 +2676,7 @@ class TestRunsShareNoWidgetState:
         monkeypatch.setattr(bl, "_evidence_frame",
                             lambda exp, scope, bu, **kw: exp)
         for i, run in enumerate(bl.RUNS):
-            out = bl._tile_evidence.__wrapped__("Drogas", "website", run)
+            out = bl._build_tile_evidence.__wrapped__("Drogas", "website", run)
             assert out["case_id"].tolist() == [i], run
 
 
@@ -3645,6 +3654,7 @@ class TestPreBuildsNeverBlockAClick:
 
         assert "get_bu_coverage" in reach("src/ui/chat_assistant.py", "_build_coverage_brief")
         assert "_evidence_frame" in reach("src/ui/backlog_tab.py", "_tile_evidence")
+        assert "_build_tile_evidence" in reach("src/ui/backlog_tab.py", "_tile_evidence")
 
 
 class TestDexterPromisesOnlyWhatItCanDo:
@@ -3883,6 +3893,7 @@ class TestOverviewMobileApp:
         monkeypatch.setattr(ov, "evaluate_rules",
                             lambda names: SimpleNamespace(automated=auto))
         monkeypatch.setattr(ov, "_mapp_rows", lambda df: df)
+        monkeypatch.setattr(ov, "_sanity_rows", lambda s: auto)
         monkeypatch.setattr(ov, "_bu_country_map", lambda s: {bu: [bu]})
         drawn = []
         monkeypatch.setattr(ov, "_metric_card",
@@ -3894,7 +3905,7 @@ class TestOverviewMobileApp:
         """The Mobile App has no Production Sanity suite: a permanent "0" card
         would read as nothing covered."""
         assert self._cards(monkeypatch, "mobile_app", False) == [
-            "Smoke Suite", "All Automated Cases"]
+            "Smoke Suite", "All Automated"]
 
     def test_a_labelled_case_still_shows_its_card(self, monkeypatch):
         assert "Production Sanity" in self._cards(monkeypatch, "mobile_app", True)

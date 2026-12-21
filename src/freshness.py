@@ -64,6 +64,57 @@ def relative_time(ts: float) -> str:
     return f"{round(delta / 86400)}d ago"
 
 
+def as_of(ts: float) -> str:
+    """The moment itself — "21 Dec 2026, 09:05 CET" — in the team's time zone.
+    The month is spelled here, not by `%b`: that one follows the host's locale."""
+    t = datetime.fromtimestamp(ts, TZ)
+    month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[t.month - 1]
+    return f"{t.day} {month} {t.year}, {t:%H:%M} {t.tzname()}"
+
+
+# ── is it ready? ──────────────────────────────────────────────────────────────
+# The stamp of the numbers this PROCESS has loaded and computed.  It used to be a
+# flag of each session, so everybody's first visit went through the loader's path
+# with the numbers already there, and the page drew itself as if they were not.  A
+# module global is the right lifetime twice over: every session shares it, and it
+# goes with the module when a deploy reloads `src/` — which is exactly when the
+# computed numbers are dropped and the loader is needed again.
+_ready_for: float | None = None
+
+
+def is_ready() -> bool:
+    """Whether the numbers of the current stamp are loaded in this process.  A
+    clear (the daily rollover, or ↻ pressed by anyone) moves the stamp, and sends
+    EVERY open session back through the visible loader."""
+    return _ready_for is not None and _ready_for == stamp()
+
+
+def mark_ready() -> None:
+    global _ready_for
+    _ready_for = stamp()
+
+
+# When the scopes with a source of their own were last read: Martech (a plan on
+# another TestRail instance) and the Next Gen beta (BrowserStack).  Each is read the
+# first time somebody opens it, not by the day's load, so the stamp is not theirs.
+_OWN_SOURCE = ("martech", "next_gen_bs")
+_own_reads: dict[str, float] = {}
+
+
+def note_read(scope: str, ts: float | None) -> None:
+    """Record when *scope*'s own source was read, or None after a failed read."""
+    if ts is None:
+        _own_reads.pop(scope, None)
+    else:
+        _own_reads[scope] = ts
+
+
+def read_at(scope: str) -> float | None:
+    """When the numbers shown under *scope* were read; None when they were not."""
+    return _own_reads.get(scope) if scope in _OWN_SOURCE else stamp()
+
+
 def business_day(ts: float) -> date:
     return datetime.fromtimestamp(ts, TZ).date()
 

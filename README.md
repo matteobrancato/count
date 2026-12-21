@@ -1,9 +1,8 @@
 # 🧪 Automation Coverage
 
-A Streamlit dashboard that connects to **TestRail** and gives a live,
+A Streamlit dashboard that connects to **TestRail** and gives a
 multi-dimensional view of test automation coverage across Business Units,
-countries, devices and frameworks — plus production leakage from Jira and an
-AI assistant that answers questions about the numbers.
+countries, devices and frameworks.
 
 ---
 
@@ -15,35 +14,43 @@ tokens and automation frameworks. The data is loaded once a day, by the first
 visit, and served from cache for the rest of it — so after that first load every
 visit and every interaction is instant.
 
-Optional integrations enrich the picture and degrade silently when not
-configured: **Jira** (the Leakage tab) and
-**Dexter**, a Gemini-powered assistant that answers questions about the numbers
-using the same cached data the dashboard renders.
+**Jira** is optional: with its keys, the Extended Production Sanity run shows the
+title and status of the bugs its cases cite.
 
-### Tabs
+### Switched off for now
 
-| Tab | Purpose |
+Two features are off since 21 December 2026, one switch each in `src/features.py`:
+
+| Switch | What it brings back |
+|---|---|
+| `AI_ASSISTANT` | **Dexter**, the Gemini-powered chat button (bottom-left), and the coverage snapshot built for it after every load |
+| `LEAKAGE` | The **🌍 Leakage · All BUs** tab, and **🐞 Leakage** and **📈 Trend** in a Business Unit's window: defect leakage per release from Jira, with an AI proposal per incident |
+
+Nothing was deleted: the code, its tests and its secrets are still there, and the
+methodology panel explains a feature only while it is on. While a switch is off its
+modules are not imported, so nothing is asked of Gemini or, for incidents, of Jira.
+
+### The page
+
+| Section | Purpose |
 |---|---|
 | **📋 Backlog** | Every Business Unit side by side on the chosen run (Big No-Regression, Small No-Regression, Smoke — the regression cases with priority Highest —, Production Sanity, Extended Production Sanity — the last with each BU's cases and the Jira bugs they cite): totals, frameworks, outstanding work, Automation save and coverage, with a CSV export. **A click on a Business Unit opens its window** (below) |
-| **🌍 Leakage · All BUs** | Every BU's latest release and trend, and the leaks no automated test covers — the candidates for an extended production suite. Jira and Gemini only — no TestRail request |
 
-**The Business Unit window** (`ui/bu_popup.py`) holds everything specific to one BU, in four tabs:
+**The Business Unit window** (`ui/bu_popup.py`) holds everything specific to one BU, in two tabs:
 
 | Tab | Purpose |
 |---|---|
 | **🔎 Detail** | Every `(case × country × device)` row classified into Automated / To update / Backlog / In Progress / Partially Automated / Not Applicable / Unknown, with per-tile evidence exports (the three framework tiles included), coverage, Automation save, frameworks and the pivot. It has its own run picker, which starts on the run the table is on |
 | **📐 Coverage** | Coverage per functional area (TestRail section), as a pie + bar pair, with drill-down links back into TestRail — for the regression baseline, Smoke, Production Sanity, Extended Production Sanity, or the two sanity suites combined |
-| **🐞 Leakage** | Which parts of production keep leaking, so they can be automated. Defect leakage per release, counted as Delivery's quality report does: pick a fixVersion (released or planned) of the BU's Jira project, and see the leakage ratio and its High/Highest variant against their 25% / 10% limits, the UAT issues and the excluded incidents behind the counts, and the leaked incidents. Every leaked incident gets an AI proposal (UAT-detectable or not, a category, the TestRail case that should have caught it, the coverage gap), analysed in the background with live progress; an Excel export with Jira data and the AI proposals. Jira and Gemini only — no TestRail request |
-| **📈 Trend** | The BU's last six releases: the ratio, the Jira components that leak, and what automation covers of what leaks |
 
 Closing the window (✕, Esc, a click outside) leaves the table where it was; the tab last used stays selected from one BU to the next.
 
-**🧭 Overview** is a window opened from the utility bar next to the tabs: cross-BU
-totals — Smoke Suite, All Automated Cases and Production Sanity — by country and
+The utility bar under the title says when the numbers on screen were read (and ↻
+reads them again), and opens **How numbers are calculated**, **Data quality** — the
+TestRail hygiene checklist, with its number of findings — and **🧭 Overview**, a window of cross-BU
+totals — Smoke Suite, All Automated and Production Sanity — by country and
 device, over any subset of BUs. These are *automated* counts, not baseline
 coverage: for that, read the Backlog tab.
-
-A floating chat button (bottom-left, every tab) opens **Dexter**.
 
 ### Martech
 
@@ -113,7 +120,7 @@ produce an invalid combination. The selection is published to the URL as
 `?scope=…&bu=…`, which makes any view linkable — paste the link and the
 recipient lands on exactly what you were looking at.
 
-All-BU sections (Overview, the Backlog and Leakage tables) are cross-BU
+All-BU sections (Overview, the Backlog table) are cross-BU
 comparisons by design and intentionally ignore the BU part of the selection.
 
 ---
@@ -122,10 +129,11 @@ comparisons by design and intentionally ignore the BU part of the selection.
 
 ```
 app.py                      Streamlit entry point: credential gate, top bar
-                            (title, scope switch), 3 tabs, the
-                            Overview window, cache warm-up
+                            (title, scope switch), utility bar, the
+                            Backlog, the Overview window, cache warm-up
 │
 ├── src/
+│   ├── features.py         What is switched off for now (Dexter, Leakage)
 │   ├── testrail_client.py  TestRail API wrapper — pagination, retries, pacing,
 │   │                       parallel prefetch, st.cache_data
 │   ├── field_resolver.py   Custom field labels → system names and value ids,
@@ -138,7 +146,9 @@ app.py                      Streamlit entry point: credential gate, top bar
 │   │                       framework precedence, cache warm-up
 │   ├── metrics.py          Aggregation helpers (smoke, totals, prod sanity)
 │   ├── methodology.py      Canonical description of how every number is computed
-│   ├── jira_client.py      Read-only Jira reads for the Leakage tab (best-effort)
+│   ├── jira_client.py      Read-only Jira reads: bug titles, incidents (best-effort)
+│   │                       — the next six, and the two marked (off) below, are
+│   │                         used only with a switch of features.py on —
 │   ├── gemini_client.py    Gemini client + the model fallback policy Dexter uses
 │   ├── leakage.py          Leakage per release: releases, windows, Delivery's rules
 │   ├── leakage_match.py    Incident → the TestRail case that should have caught it
@@ -160,8 +170,8 @@ app.py                      Streamlit entry point: credential gate, top bar
 │       ├── coverage_tab.py   Coverage tab
 │       ├── overview_tab.py   Overview window (utility bar)
 │       ├── data_quality.py   TestRail hygiene checklist
-│       ├── chat_assistant.py Dexter — the Gemini assistant
-│       ├── leakage_tab.py    Leakage, Trend and All BUs views
+│       ├── chat_assistant.py Dexter — the Gemini assistant (off)
+│       ├── leakage_tab.py    Leakage, Trend and All BUs views (off)
 │       └── styles.py         Design system (colours, CSS, health thresholds)
 │
 └── tests/                  Pure-Python regression suite (no API calls)
@@ -314,12 +324,13 @@ TESTRAIL_URL     = "https://your-instance.testrail.io"
 TESTRAIL_USER    = "your.email@example.com"
 TESTRAIL_API_KEY = "your_api_key"
 
-# Optional — Dexter, the AI assistant (free key: https://aistudio.google.com/apikey)
+# Optional, and unused while features.AI_ASSISTANT is off — Dexter, the AI
+# assistant (free key: https://aistudio.google.com/apikey)
 GEMINI_API_KEY   = "your_gemini_key"
 # GEMINI_MODEL   = "gemini-3.5-flash"   # leave it OUT: when set, Dexter uses
 #                  only that model and loses the fallback chain (src/gemini_client.py)
 
-# Optional — Jira: the Leakage tab
+# Optional — Jira: the bugs of Extended Production Sanity (and Leakage, when on)
 JIRA_URL           = "https://your-site.atlassian.net"
 ATLASSIAN_USER     = "your.email@example.com"
 ATLASSIAN_API_KEY  = "your_atlassian_token"
@@ -336,9 +347,9 @@ default = 0.002                    # optional: BUs without a line of their own
 "Drogas" = 0.004                   # one line per Business Unit
 ```
 
-Only the three `TESTRAIL_*` values are required. Without `GEMINI_API_KEY` the
-chat button explains it is unconfigured; without the Atlassian values the Jira
-columns simply don't appear. Neither produces an error.
+Only the three `TESTRAIL_*` values are required. Without the Atlassian values the
+bugs are listed by key alone; without `GEMINI_API_KEY` Dexter, when it is on, says it
+is not configured. Neither produces an error.
 
 > **Note:** `.streamlit/secrets.toml` is gitignored — never commit credentials.
 
@@ -382,7 +393,8 @@ it runs in seconds and is safe to execute before every push.
 between the Backlog and Coverage tabs); `tests/test_helpers.py` covers input
 parsing, the scope/BU state machine, Jira's graceful degradation and how the
 app loads its data; `tests/test_leakage.py` the leakage rules, the TestRail
-matching, the AI's answer and the analysis runs.  Run them on the pinned
+matching, the AI's answer and the analysis runs; `tests/test_reliability.py` what the
+December 2026 audit found on the live page.  Run them on the pinned
 Streamlit (`requirements.txt`): the widgets use its current API.
 
 Dev tooling is deliberately kept out of `requirements.txt` so it never ships to
@@ -406,8 +418,8 @@ Streamlit Cloud.
 | `streamlit` | UI framework and caching |
 | `pandas` | Data manipulation and pivot tables |
 | `requests` + `tenacity` | TestRail / Jira API calls with retry logic |
-| `altair` | Charts in the Coverage and Leakage tabs |
-| `google-genai` | Dexter, the Gemini assistant (imported lazily — the app boots without it) |
+| `altair` | Charts in Coverage (and Leakage, when on) |
+| `google-genai` | Dexter and the Leakage analysis, both switched off for now (never imported while they are) |
 | `openpyxl` | Two-sheet workbook for the Data-Quality export (falls back to CSV if missing) |
 
 Versions are pinned to what is proven on Streamlit Cloud: bump deliberately,

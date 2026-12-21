@@ -45,8 +45,14 @@ class TestInvisibleElementsTakeNoGap:
         assert "margin-bottom: -1rem" not in narrow
 
     def test_the_bar_is_level_with_the_tab_labels_after_the_tabs_moved_up(self):
-        rule = CSS[CSS.index(".st-key-freshness {"):]
+        rule = CSS[CSS.index(".st-key-tabs_zone .st-key-freshness {"):]
         assert "top: 10px !important" in rule[:rule.index("}")]
+
+    def test_without_a_tab_bar_it_is_a_line_of_its_own(self):
+        """Nothing to pin it to: in the flow, closed by a hairline."""
+        rule = CSS[CSS.index("\n.st-key-freshness {"):]
+        rule = rule[:rule.index("}")]
+        assert "position" not in rule and "border-bottom" in rule
 
 
 class TestThePageStart:

@@ -1,7 +1,7 @@
 """The Business Unit window.
 
 A click on a BU in the Backlog table opens a window with everything specific to
-that BU — Detail, Coverage, Leakage and Trend — instead of a tab bar that
+that BU — its Detail and its Coverage — instead of a tab bar that
 repeated the BU picked somewhere else.  The table stays where it is, behind the
 window, and closing the window (✕, Esc, a click outside) leaves it untouched.
 
@@ -22,6 +22,7 @@ import html
 
 import streamlit as st
 
+from .. import features
 from . import global_filter, isolation
 
 # ONE handler for the page, kept for the life of the page.  Measured live,
@@ -108,13 +109,16 @@ def take_handed_over() -> str | None:
 def _sections() -> list[tuple[str, object, str]]:
     # Imported here: the tabs import this module for `clicked`, so importing
     # them at the top would be a cycle.
-    from . import backlog_tab, coverage_tab, leakage_tab
-    return [
+    from . import backlog_tab, coverage_tab
+    sections = [
         ("🔎 Detail", lambda: backlog_tab.render_detail(popup=True), "detail_anim"),
         ("📐 Coverage", coverage_tab.render, ""),
-        ("🐞 Leakage", leakage_tab.render, ""),
-        ("📈 Trend", leakage_tab.render_trend, ""),
     ]
+    if features.LEAKAGE:
+        from . import leakage_tab
+        sections += [("🐞 Leakage", leakage_tab.render, ""),
+                     ("📈 Trend", leakage_tab.render_trend, "")]
+    return sections
 
 
 def _body(scope: str, bu: str) -> None:

@@ -27,6 +27,7 @@ from typing import Any
 
 import pandas as pd
 
+from . import features
 from . import testrail_client as tr
 from .bu_rules import (
     ALL_COUNTRY_TOKENS,
@@ -802,15 +803,10 @@ def prebuild_in_background() -> bool:
 
 
 def _prebuild_derived() -> None:
-    """Dexter's snapshot, then every BU's tile evidence.  No TestRail call:
-    both read the expansion the warm-up just cached."""
+    """Every BU's tile evidence, then Dexter's snapshot while the assistant is on.
+    No TestRail call: both read the expansion the warm-up just cached.  The
+    evidence comes first: it is what the first click on a BU waits for."""
     t0 = time.time()
-    try:
-        from .ui.chat_assistant import _build_coverage_brief
-        _build_coverage_brief()
-    except Exception:                                                   # noqa: BLE001
-        logger.exception("Pre-building Dexter's coverage snapshot failed")
-    t1 = time.time()
     # This loop used to call `_tile_exports`, deleted on 2026-07-30: the import
     # failed on every run for two months and a bare `pass` swallowed it.
     try:
@@ -819,7 +815,14 @@ def _prebuild_derived() -> None:
             _tile_evidence(bu, scope)
     except Exception:                                                   # noqa: BLE001
         logger.exception("Pre-building the Backlog tile evidence failed")
-    logger.warning("prebuild: Dexter snapshot %.1fs, tile evidence %.1fs",
+    t1 = time.time()
+    if features.AI_ASSISTANT:
+        try:
+            from .ui.chat_assistant import _build_coverage_brief
+            _build_coverage_brief()
+        except Exception:                                               # noqa: BLE001
+            logger.exception("Pre-building Dexter's coverage snapshot failed")
+    logger.warning("prebuild: tile evidence %.1fs, Dexter snapshot %.1fs",
                    t1 - t0, time.time() - t1)
 
 

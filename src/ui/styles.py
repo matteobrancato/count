@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import streamlit as st
 
+from .. import features
+
 # ── design tokens ─────────────────────────────────────────────────────────────
 COLORS: dict[str, str] = {
     # brand
@@ -54,6 +56,20 @@ COLORS: dict[str, str] = {
     "playwright_bg": "#E7F6EE",   # green (TypeScript / Playwright)
 }
 
+# The semantic colours as TEXT.  They were chosen for bars and dots; written on
+# white, the amber percentage is 2.1:1 and the green one 3.3:1 against the 4.5:1
+# that small text needs — and those percentages are the figures this page is
+# opened for.  Same hues, dark enough to read; the bars keep the vivid ones.
+_INK = {COLORS["success"]: "#15803D",      # 5.0:1 on white
+        COLORS["warning"]: "#B45309",      # 5.0:1
+        COLORS["danger"]:  "#B91C1C"}      # 6.5:1
+
+
+def health_ink(color: str) -> str:
+    """The text version of a health colour; any other colour is returned as is."""
+    return _INK.get(color, color)
+
+
 # Categorical palette for area/section breakdowns (pie + bars).  Vivid yet
 # harmonious and distinct from the indigo brand.  Ordered so CONSECUTIVE entries
 # differ in both hue and luminance — pie/bar slices are coloured by rank order,
@@ -66,11 +82,61 @@ PIE_PALETTE: list[str] = [
 
 
 # ── global CSS ────────────────────────────────────────────────────────────────
+def _dexter_css() -> str:
+    """The chat panel's two buttons, sent to the page only with the assistant."""
+    c = COLORS
+    return f"""/* Chat input submit arrow — Dexter red (matches the FAB), the panel's primary
+   action. */
+[class*="st-key-ai_chat_form_"] [data-testid="stFormSubmitButton"] button {{
+    background: linear-gradient(135deg, #FF6B6B 0%, #E63E3E 100%) !important;
+    border: none !important;
+    color: #fff !important;
+    border-radius: 12px !important;
+    font-weight: 700 !important;
+    box-shadow: 0 2px 8px rgba(255, 75, 75, 0.30) !important;
+    transition: filter .15s ease, box-shadow .15s ease !important;
+}}
+[class*="st-key-ai_chat_form_"] [data-testid="stFormSubmitButton"] button:hover {{
+    filter: brightness(1.06) !important;
+    box-shadow: 0 4px 14px rgba(255, 75, 75, 0.42) !important;
+    color: #fff !important;
+}}
+[class*="st-key-ai_chat_form_"] [data-testid="stFormSubmitButton"] button p {{ color: #fff !important; }}
+
+/* "Delete chat" — a quiet text link (not a chunky button), destructive-red on
+   hover.  Sits in the chat header, right-aligned. */
+[class*="st-key-ai_delete_chat"] button {{
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    color: {c['muted']} !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    min-height: 0 !important;
+    padding: 2px 4px !important;
+    justify-content: flex-end !important;
+    transition: color .15s ease !important;
+}}
+[class*="st-key-ai_delete_chat"] button:hover {{
+    background: transparent !important;
+    color: {c['danger']} !important;
+    transform: none !important;
+}}
+[class*="st-key-ai_delete_chat"] button:active {{ background: transparent !important; }}
+[class*="st-key-ai_delete_chat"] button p {{ color: inherit !important; }}
+"""
+
+
 def _css() -> str:
     c = COLORS
     return f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+/* One curve for everything that enters or answers a gesture: it starts fast, so
+   the page reacts the moment it is touched.  Nothing here lasts 300 ms, and
+   nothing moves for a reader who asked their system for less motion. */
+:root {{ --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }}
 
 /* ── Typeface ──────────────────────────────────────────────────────────────
    Applied to safe text-bearing selectors only — never bare <span>/<i>, so
@@ -101,10 +167,10 @@ h1, h2, h3, h4, h5, h6 {{
 
 /* Elements that draw nothing still take a slot in Streamlit's flex column — and
    the 16px gap that goes with it.  Each one's gap is cancelled with an equal
-   negative margin: the two style sheets and Dexter's fixed button above the
-   header (48px), the freshness bar, which is pinned over the tab row and so has
-   no height of its own (16px above the tabs), and the click listener at the top
-   of a tab (16px above its first control). */
+   negative margin: the style sheet (and Dexter's, with its fixed button, while
+   it is on) above the header, the utility bar where it is pinned over the tab row
+   and so has no height of its own, and the click listener at the top of the table
+   (16px above its first control). */
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] >
     [data-testid="stElementContainer"]:has([data-testid="stMarkdown"] style),
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] >
@@ -128,6 +194,9 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {{
     color: {c['muted']} !important;
 }}
+/* Streamlit fades captions to 60%: on top of the muted grey that is 2.3:1, a
+   sentence nobody could read under every table and tile. */
+[data-testid="stCaptionContainer"] {{ opacity: 1 !important; }}
 
 /* ── Tabs — clean underline navigation ────────────────────────────────────── */
 /* Streamlit 1.59 tabs: `[data-testid="stTab"]` in a `[role="tablist"]`, the
@@ -167,7 +236,8 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     background: {c['surface']};
     color: {c['ink']};
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-    transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease, background .15s ease;
+    transition: border-color .15s ease, box-shadow .15s ease, background .15s ease,
+                transform .16s var(--ease-out);
 }}
 .stButton > button:hover, .stDownloadButton > button:hover, [data-testid="stFormSubmitButton"] button:hover {{
     border-color: {c['brand']};
@@ -175,8 +245,9 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     box-shadow: 0 3px 10px rgba(46, 91, 255, 0.14);
     transform: translateY(-1px);
 }}
-.stButton > button:active, [data-testid="stFormSubmitButton"] button:active {{
-    transform: translateY(0);
+.stButton > button:active, .stDownloadButton > button:active,
+[data-testid="stFormSubmitButton"] button:active {{
+    transform: scale(0.97);
 }}
 /* Primary-kind buttons keep the brand fill — a form's primary submit included:
    the rule above gives every form submit a white surface, and it used to win
@@ -211,47 +282,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
 .stButton > button[kind="tertiary"] p {{ color: {c['muted']} !important; }}
 .stButton > button[kind="tertiary"]:hover p {{ color: {c['brand']} !important; }}
 
-/* Chat input submit arrow — Dexter red (matches the FAB), the panel's primary
-   action. */
-[class*="st-key-ai_chat_form_"] [data-testid="stFormSubmitButton"] button {{
-    background: linear-gradient(135deg, #FF6B6B 0%, #E63E3E 100%) !important;
-    border: none !important;
-    color: #fff !important;
-    border-radius: 12px !important;
-    font-weight: 700 !important;
-    box-shadow: 0 2px 8px rgba(255, 75, 75, 0.30) !important;
-    transition: filter .15s ease, box-shadow .15s ease !important;
-}}
-[class*="st-key-ai_chat_form_"] [data-testid="stFormSubmitButton"] button:hover {{
-    filter: brightness(1.06) !important;
-    box-shadow: 0 4px 14px rgba(255, 75, 75, 0.42) !important;
-    color: #fff !important;
-}}
-[class*="st-key-ai_chat_form_"] [data-testid="stFormSubmitButton"] button p {{ color: #fff !important; }}
-
-/* "Delete chat" — a quiet text link (not a chunky button), destructive-red on
-   hover.  Sits in the chat header, right-aligned. */
-[class*="st-key-ai_delete_chat"] button {{
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    color: {c['muted']} !important;
-    font-size: 12.5px !important;
-    font-weight: 600 !important;
-    min-height: 0 !important;
-    padding: 2px 4px !important;
-    justify-content: flex-end !important;
-    transition: color .15s ease !important;
-}}
-[class*="st-key-ai_delete_chat"] button:hover {{
-    background: transparent !important;
-    color: {c['danger']} !important;
-    transform: none !important;
-}}
-[class*="st-key-ai_delete_chat"] button:active {{ background: transparent !important; }}
-[class*="st-key-ai_delete_chat"] button p {{ color: inherit !important; }}
-
-/* ── Top bar: brand (logo, title) · scope control ────────────────────────────
+{_dexter_css() if features.AI_ASSISTANT else ''}/* ── Top bar: brand (logo, title) · scope control ────────────────────────────
    One row of chrome above the tabs.  Wraps on a narrow window instead of
    overflowing. */
 .st-key-topbar, .st-key-topbar_controls {{
@@ -289,6 +320,20 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     text-decoration: underline !important;
 }}
 
+/* The table's colour key: real dots in the real colours, not emoji. */
+.rag {{
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-right: 16px;
+    font-size: 12px;
+    color: {c['muted']};
+    white-space: nowrap;
+}}
+.rag:last-child {{ margin-right: 0; }}
+.rag b {{ font-weight: 600; color: {c['text']}; margin-right: 2px; }}
+.rag i {{ width: 8px; height: 8px; border-radius: 50%; margin-left: 5px; }}
+
 /* ── Utility-bar disclosures (methodology · data quality) ───────────────────
    Popover triggers rendered as plain text links: no border, no background,
    underline on hover.  They used to be full-width expanders competing with the
@@ -313,7 +358,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     line-height: 1 !important;
 }}
 .st-key-freshness [data-testid="stPopover"] button p {{
-    font-size: 11px !important;
+    font-size: 12px !important;
     color: {c['muted']} !important;
     font-weight: 500 !important;
     margin: 0 !important;
@@ -337,7 +382,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     line-height: 1 !important;
 }}
 .st-key-freshness [class*="st-key-overview_open"] button p {{
-    font-size: 11px !important;
+    font-size: 12px !important;
     color: {c['muted']} !important;
     font-weight: 500 !important;
     margin: 0 !important;
@@ -379,27 +424,38 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
    scoped to the chat form, so it never reaches these). */
 [data-testid="stPopoverBody"]:has(.dq-panel),
 [data-testid="stPopoverBody"]:has(.methodology-panel) {{
-    min-width: 560px;
+    min-width: min(560px, 92vw);     /* a bare 560px ran off a phone's screen */
     max-width: min(760px, 94vw);
     max-height: min(640px, 78vh);
     overflow-y: auto;
 }}
 [data-testid="stPopoverBody"] table {{ font-size: 12.5px; }}
 
-/* ── Data-freshness label — pinned to the top-right of the tab bar ───────────
-   `tabs_zone` wraps the tab bar (position:relative).  The freshness label is
-   absolutely pinned to its top-right, level with the tabs.  Hovering the label
-   slides in a tiny ↻ button that refreshes just the numbers. */
-.st-key-tabs_zone {{ position: relative !important; }}
+/* ── The utility bar ─────────────────────────────────────────────────────────
+   The date of the data and its ↻ on the left, the ways into the numbers on the
+   right.  With one section on the page it is a line of its own under the title,
+   closed by a hairline; with a tab bar (`tabs_zone`) it is pinned to the right of
+   the tabs, level with them.  Layout comes from st.container(horizontal=True) —
+   do NOT re-declare flex here: overriding Streamlit's own flex is what once
+   knocked the labels out of alignment. */
+.fresh-at {{ font-size: 12px; color: {c['muted']}; white-space: nowrap; }}
+.fresh-at b {{ color: {c['text']}; font-weight: 600; }}
 .st-key-freshness {{
+    padding: 2px 0 8px;
+    border-bottom: 1px solid {c['border']};
+    row-gap: 4px !important;
+}}
+.st-key-freshness_links {{ column-gap: 22px !important; row-gap: 4px !important; }}
+@media (max-width: 640px) {{ .st-key-freshness_links {{ column-gap: 14px !important; }} }}
+.st-key-tabs_zone {{ position: relative !important; }}
+.st-key-tabs_zone .st-key-freshness {{
     position: absolute !important;
     top: 10px !important;          /* level with the tab labels, 1px low */
     right: 0 !important;
     width: auto !important;
+    padding: 0;
+    border: 0;
     z-index: 20 !important;
-    /* Layout (one centred row) comes from st.container(horizontal=True,
-       vertical_alignment="center") — do NOT re-declare flex here: overriding
-       Streamlit's own flex is what knocked the labels out of alignment. */
 }}
 /* Pinned, the bar has no height, so its wrapper's gap is cancelled (see the
    canvas rules); in the narrow layout below it is in the flow and keeps it. */
@@ -411,16 +467,9 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
 /* Narrow viewports: the tab bar wins the row — drop the utility bar below it
    instead of letting the two overlap. */
 @media (max-width: 1250px) {{
-    /* The container is created with width="content", so BOTH it and Streamlit's
-       layout wrapper hug the content — they must span the row for the bar to
-       align right once it is back in the normal flow. */
-    [data-testid="stLayoutWrapper"]:has(> .st-key-freshness) {{
-        width: 100% !important;
-    }}
-    .st-key-freshness {{
+    .st-key-tabs_zone .st-key-freshness {{
         position: static !important;
         width: 100% !important;
-        justify-content: flex-end !important;
         margin: 4px 0 6px !important;
     }}
 }}
@@ -428,7 +477,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
    row now, so no absolute anchoring is needed). */
 .st-key-freshness [class*="st-key-refresh_mini"] {{
     width: auto !important;
-    margin: 0 0 0 -8px !important;   /* tighten against "Updated …" */
+    margin: 0 0 0 -8px !important;   /* tighten against the date */
     line-height: 1 !important;
 }}
 /* Bare ↻ glyph — no circle, border or background (the previous circle rendered
@@ -449,8 +498,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     line-height: 1 !important;
     box-shadow: none !important;
     outline: none !important;
-    transition: transform .25s cubic-bezier(0.34, 1.3, 0.5, 1),
-                color .15s ease !important;
+    transition: transform .2s var(--ease-out), color .15s ease !important;
 }}
 [class*="st-key-refresh_mini"] button:focus,
 [class*="st-key-refresh_mini"] button:focus-visible,
@@ -473,18 +521,11 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     border-radius: 14px;
     padding: 16px 18px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.05);
-    transition: box-shadow .18s ease, transform .18s ease;
 }}
-[data-testid="stMetric"]:hover {{
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
-    transform: translateY(-1px);
-}}
-/* Hand-built stat cards (Backlog tab detail) — match the metric-card hover. */
-.stat-card {{ transition: box-shadow .18s ease, transform .18s ease; }}
-.stat-card:hover {{
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08) !important;
-    transform: translateY(-1px);
-}}
+/* The one with the distance from the target is taller: the row keeps one height. */
+.st-key-coverage_anim [data-testid="stMetric"] {{ min-height: 131px; }}
+/* No hover on a card that does nothing: lifting is how a tile says it can be
+   clicked (see "Clickable stat tiles"), and Martech's and Coverage's cannot. */
 [data-testid="stMetricValue"] {{ color: {c['ink']}; font-weight: 750; }}
 [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * {{
     color: {c['muted']};
@@ -682,6 +723,24 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
 .bl-summary th:first-child, .bl-summary td:first-child {{ padding-left: 15px; }}
 .bl-summary th:last-child,  .bl-summary td:last-child  {{ padding-right: 15px; }}
 .bl-summary tr:last-child td {{ border-bottom: none; }}
+/* Where the table is wider than the window (a phone, a half-width window) it
+   scrolls sideways, and the Business Unit stays: the coverage is the last column,
+   and a percentage with no name beside it belongs to nobody. */
+.bl-summary th:first-child, .bl-summary td:first-child {{
+    position: sticky;
+    left: 0;
+    z-index: 1;
+}}
+.bl-summary td:first-child {{ background: {c['surface']}; }}
+@media (max-width: 1100px) {{
+    .bl-summary th:first-child, .bl-summary td:first-child {{
+        box-shadow: 1px 0 0 {c['border']};
+    }}
+}}
+@media (max-width: 640px) {{
+    .bl-summary td .bu-link {{ white-space: normal; }}
+    .bl-summary th:first-child, .bl-summary td:first-child {{ min-width: 104px; max-width: 124px; }}
+}}
 .bl-summary tbody tr {{ transition: background .12s ease; }}
 .bl-summary tbody tr:hover td {{ background: {c['canvas']}; }}
 /* The BU the global filter is on — just its name underlined.  A tinted row
@@ -723,7 +782,7 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
 .bl-summary .bu-go {{
     font-weight: 600;
     opacity: .55;
-    transition: transform .15s ease, opacity .15s ease;
+    transition: transform .16s var(--ease-out), opacity .15s ease;
 }}
 .bl-summary tr:hover .bu-go, .bl-summary .bu-link:focus-visible .bu-go {{
     opacity: 1;
@@ -734,9 +793,6 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     text-decoration-color: {c['brand']};
     text-underline-offset: 3px;
     text-decoration-thickness: 2px;
-}}
-@media (prefers-reduced-motion: reduce) {{
-    .bl-summary .bu-go {{ transition: none; }}
 }}
 .bl-summary .strong {{ font-weight: 700; color: {c['ink']}; }}
 .bl-summary .mut {{ color: {c['muted']}; }}
@@ -765,23 +821,23 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     gap: 8px;
     min-width: 104px;   /* still wider than "incl. Partially 100.0%" below it */
 }}
-.bl-summary .cov-track {{
+.cov-track {{
     flex: 1;
     height: 7px;
     border-radius: 4px;
     background: {c['grid']};
     overflow: hidden;
 }}
-.bl-summary .cov-fill {{ height: 100%; border-radius: 4px; }}
+.cov-fill {{ height: 100%; border-radius: 4px; }}
 /* Backlog · To be Updated · Partially, stacked in one cell.  A two-column grid
    so the labels align left and the figures right, which is what keeps three
    numbers in a row readable instead of a pile. */
 .bl-summary .stack {{
     display: inline-grid;
     /* Fixed tracks: verdict · label · figure.  Sized to the widest each will
-       ever hold ("47.3%", "TO BE UPDATED", "1,419") so no row can resize a
+       ever hold ("100.0%", "TO BE UPDATED", "1,419") so no row can resize a
        column and pull the block sideways. */
-    grid-template-columns: 32px 78px 42px;
+    grid-template-columns: 38px 78px 42px;
     gap: 0 6px;
     line-height: 1.15;
 }}
@@ -902,6 +958,89 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     color: {c['muted']};
 }}
 
+/* ── A Business Unit's coverage and Automation save ──────────────────────────
+   Two panels side by side: one figure each, large, and the ones that qualify it
+   under it, by their full names. */
+.panels {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    gap: 16px;
+    margin: 2px 0 18px;
+}}
+.panel {{
+    background: {c['surface']};
+    border: 1px solid {c['border']};
+    border-radius: 14px;
+    padding: 16px 18px 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.05);
+}}
+.panel h4 {{
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.01em;
+    color: {c['muted']} !important;
+}}
+.panel h4 small {{ margin-left: 8px; font-size: 12px; font-weight: 500; color: {c['muted']}; }}
+.panel .panel-figure {{
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 6px 0 0 !important;
+    font-size: 13px;
+    color: {c['muted']};
+}}
+.panel .panel-figure b {{
+    font-size: 34px;
+    font-weight: 750;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: {c['ink']};
+    font-variant-numeric: tabular-nums;
+}}
+.panel-bar {{ position: relative; margin: 10px 0 2px; }}
+.panel-bar i {{              /* the target, a tick across the bar */
+    position: absolute;
+    top: -3px;
+    width: 2px;
+    height: 13px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: {c['ink']};
+}}
+.panel dl {{ margin: 12px 0 0; padding: 0; }}
+.panel dl div {{
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 5px 0;
+    border-top: 1px solid {c['grid']};
+    font-size: 13px;
+}}
+.panel dt {{ margin: 0; font-weight: 500; color: {c['text']}; }}
+.panel dd {{
+    margin: 0;
+    font-weight: 700;
+    color: {c['ink']};
+    font-variant-numeric: tabular-nums;
+}}
+.panel-empty p {{ margin: 8px 0 0 !important; font-size: 13px; color: {c['muted']}; }}
+/* The verdict beside a card's figure (the Backlog's share of the total), and the
+   quiet one that is only a share (a framework's of the automated rows). */
+.pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+}}
+.pill-quiet {{ background: {c['grid']}; color: {c['text']}; }}
+
 /* ── Coverage chart panels — a fixed-height head so both charts start on the
    same line, whatever width the captions wrap at. ──────────────────────────── */
 .cov-panel-head {{
@@ -1020,6 +1159,14 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     box-shadow: none !important;
     transform: none !important;
 }}
+/* Two tiles a row on a phone, not one: eight of them were three screens of
+   scrolling before the coverage. */
+@media (max-width: 640px) {{
+    [data-testid="stColumn"]:has([class*="st-key-tile_"]) {{
+        min-width: calc(50% - 0.5rem) !important;
+        flex: 1 1 calc(50% - 0.5rem) !important;
+    }}
+}}
 /* Hover: lift the card so the tile reads as actionable. */
 [class*="st-key-tile_"]:hover .stat-card {{
     border-color: {c['brand']} !important;
@@ -1027,8 +1174,10 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     transform: translateY(-1px);
 }}
 [class*="st-key-tile_"] .stat-card {{
-    transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease;
+    transition: border-color .15s ease, box-shadow .15s ease,
+                transform .16s var(--ease-out);
 }}
+[class*="st-key-tile_"]:active .stat-card {{ transform: scale(0.985); }}
 /* Keyboard focus must stay visible even though the button is transparent. */
 [class*="st-key-tile_"] [data-testid="stDownloadButton"] button:focus-visible {{
     opacity: 1 !important;
@@ -1043,7 +1192,7 @@ footer {{ visibility: hidden; height: 0; }}
 
 /* ── Gentle entrance animation (all data tabs) ────────────────────────────────
    TIME-based fade on every block of a tab's body (`*_anim` containers) — it
-   always completes in half a second, by construction.
+   always completes, by construction, and before the eye has settled.
 
    OPACITY ONLY — deliberately no `transform`.  A transform on an ancestor
    makes `position: fixed` descendants resolve against that ancestor instead of
@@ -1059,8 +1208,27 @@ footer {{ visibility: hidden; height: 0; }}
     to   {{ opacity: 1; }}
   }}
   [class*="st-key-"][class*="_anim"] [data-testid="stElementContainer"] {{
-    animation: blockIn 0.4s ease both;
+    animation: blockIn 0.2s var(--ease-out) both;
   }}
+  /* The bars draw themselves once when a table or a panel appears, which is also
+     what says "these are other numbers" when the run changes.  `scaleX`, never
+     `width`: no layout, and the figure beside it is there from the first frame. */
+  @keyframes barIn {{ from {{ transform: scaleX(0); }} }}
+  .cov-fill {{ transform-origin: left; animation: barIn 0.28s var(--ease-out); }}
+  /* A Business Unit's window comes forward instead of blinking in.  No `both`: the
+     transform must not outlive the entrance (see above). */
+  @keyframes windowIn {{ from {{ opacity: 0; transform: translateY(8px) scale(0.985); }} }}
+  [data-testid="stDialog"] [role="dialog"] {{ animation: windowIn 0.22s var(--ease-out); }}
+}}
+/* Asked for less motion: colours still answer the pointer, nothing moves. */
+@media (prefers-reduced-motion: reduce) {{
+  .stButton > button, .stDownloadButton > button,
+  [data-testid="stFormSubmitButton"] button, [class*="st-key-refresh_mini"] button,
+  [class*="st-key-tile_"] .stat-card, .bl-summary .bu-go {{
+    transform: none !important;
+  }}
+  .st-key-warmup_status::before,
+  .st-key-warmup_status [data-testid="stMarkdownContainer"] {{ animation: none; }}
 }}
 </style>
 """

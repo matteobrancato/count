@@ -43,8 +43,10 @@ def _load():
             statuses = martech.fetch_statuses()
     except martech.MartechError as exc:
         logger.warning("Martech could not be read: %s", exc)
+        freshness.note_read("martech", None)
         st.error(f"Martech could not be read: {exc}")
         return None
+    freshness.note_read("martech", data["read_at"])
     runs = martech.runs_in_plan(data["plan"])
     if not runs:
         st.info("The Martech plan has no run yet.")
@@ -128,8 +130,7 @@ def render(*, picked: str | None = None) -> None:
                               horizontal_alignment="right", gap="small"):
         st.markdown(
             f'<span style="font-size:12px;color:{COLORS["muted"]};white-space:nowrap">'
-            f'{scoped:,} in scope of {total:,} tests in {len(runs)} runs · read '
-            f'{freshness.relative_time(data["read_at"])}</span>',
+            f'{scoped:,} in scope of {total:,} tests in {len(runs)} runs</span>',
             unsafe_allow_html=True)
         st.download_button(
             "⬇ CSV", summary.to_csv(index=False).encode("utf-8"),

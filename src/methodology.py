@@ -6,14 +6,51 @@ Single source of truth, used by:
   * Dexter's system instruction (embedded verbatim), so the assistant explains
     the metrics exactly the way the UI does.
 
-Keeping one copy means the explanation can never drift from the answer.
+Keeping one copy means the explanation can never drift from the answer.  The
+paragraphs of a feature that is switched off (`features`) are left out of both: a
+page that explains figures it does not show sends its reader looking for them.
 """
 from __future__ import annotations
 
+from . import features
+
+_LEAKAGE_MD = """
+**Leakage** — counted per release, the way Delivery's quality report counts
+it. A release is a fixVersion of the BU's main release stream (hotfixes are not
+releases). **UAT issues** are every Bug with that fixVersion, whatever its
+status, and the Defects with that fixVersion created since the previous release
+shipped. **Leaked** are the Production Incidents created from the release date
+to the next release's date (to date, while the next one has not shipped),
+without those Delivery leaves out: cancelled, no root cause yet, a root cause
+of Requirement/Documentation, new requirement, non reproducible, expected
+behaviour, data issue, duplicate, security issue, not applicable or not a bug,
+and app components or labels (on Kruidvat, the incidents owned by the MAPP
+Squad too). **Leakage ratio** = leaked ÷ UAT issues, limit
+25%; **High & Highest** = leaked High/Highest ÷ all UAT issues, limit 10%.
+Every excluded incident and every Defect left out is listed with the reason.
+Delivery starts Defects at a UAT start date Jira does not hold, so a ratio can
+differ from the report by a ticket or two; tickets edited after a report was
+sent change it too. The BU comes from the Jira project: EE20 (Eastern Europe)
+and SD20 (Superdrug & Savers) serve several BUs and are shown as groups.
+
+Each leaked incident gets an **AI proposal**: whether UAT could have caught it,
+a category (proposed by the dashboard, to be validated by the QA team), a
+rationale with the evidence it used, and the TestRail case that should have
+covered it — chosen among cases linked to the incident or similar to it, never
+presented as coverage below 0.6 confidence. The coverage gap (manual,
+automated, no test case) follows that case's status in the Backlog. These are
+proposals, labelled as the AI's everywhere they appear, including the Excel
+export. **Trend** and **All BUs** sort each leaked incident by what it means
+for automation: no test case or a manual test only (not covered: what an
+extended automated production suite should add), an automated test that
+missed it, not UAT-detectable, unclear, or not analysed yet. A BU's AI figures
+are shown only once every leak of the release is analysed.
+""".lstrip() + "\n"
+
 # Plain-markdown methodology.  Written for a manager, not for an engineer.
-METHODOLOGY_MD = """
-**Where the data comes from** — everything is read live from TestRail with the
-same pipeline for every view, so the tabs always agree with each other.
+METHODOLOGY_MD = ("""
+**Where the data comes from** — everything is read from TestRail, once a day and
+with the same pipeline for every view, so the views always agree with each other.
 **Deprecated cases are always excluded.**
 
 **Business Units & countries** — a BU runs in several countries. A case is
@@ -27,10 +64,9 @@ device and in more than one country. Each *(case × country × device)* pair is 
 shown: the big number is rows, the small caption is unique cases.
 
 **Opening a Business Unit** — a click on a BU in the Backlog table opens its
-window: Detail, Coverage, Leakage and Trend, all for that BU. The numbers are the
-same as anywhere else; the window only gathers what is specific to one BU in one
-place. The Detail tab inside it has its own run picker, which starts on the run
-the table was showing.
+window, with its Detail and its Coverage by area. The numbers are the same as
+anywhere else; the window only gathers what is specific to one BU in one place. It
+opens on the run the table was showing, and has a run picker of its own.
 
 **Martech** — a separate scope with no TestRail baseline: the Playwright
 automation backlog of the MarTech Connect project, read from ONE plan ("Playwright
@@ -47,7 +83,10 @@ coverage**, so it is never compared with the 80% target. Martech is not in the O
 **Next Gen (beta)** — the Next Gen project read from BrowserStack, where it moved on
 30 November 2026. A test section: its counting rule is not agreed yet, so its figures
 are not to be quoted, and they enter no other total. **Microservices** is a separate
-scope and still reads TestRail.
+scope and still reads TestRail, where the project is no longer updated since that
+date: its figures are the last ones TestRail had, whatever the date of the load. Only
+a case with a Java Country Coverage has a country to count for, and most of its
+regression cases have none: the page says how many are counted.
 
 **The baseline** (what the Backlog tab measures) — depends on the scope:
 
@@ -74,8 +113,7 @@ offered on the Website and Microservices only.
 | **Unknown** | no automation status filled in, so we can't say — shown only when it happens, and it means a field is missing in TestRail |
 
 **Coverage** — one definition everywhere: automated **rows** ÷ baseline rows.
-The Backlog tab and the Coverage tab show the same figure for
-the same Business Unit.
+The Detail and the Coverage of a Business Unit show the same figure.
 
 * **Coverage vs Automatable** excludes the Not Applicable rows.
 * Every Coverage tab view counts rows, exactly like the Backlog tab: the
@@ -85,9 +123,10 @@ the same Business Unit.
 **Coverage excluding Partially Automated** — the same Coverage with the partial
 gaps taken out of the baseline: a test automated for NL but not BE is not held
 against the BU for BE. The Backlog still counts in full, because a test nobody
-ever automated is real missing coverage. Shown only where such gaps exist, and
-never in place of Coverage — it answers "how are we doing on what we started",
-not "how much of the regression is covered".
+ever automated is real missing coverage. It answers "how are we doing on what we
+started", not "how much of the regression is covered". The table of all Business
+Units leads with it, under that name, with the full Coverage right below ("incl.
+Partially"); a Business Unit's window leads with the full Coverage.
 
 **To be Updated beats Automated** — the tool fields (Testim, Playwright, the
 BU-specific ones) say whether an automated script exists; "To be updated" is
@@ -99,7 +138,8 @@ scratch. Coverage vs Automatable is unaffected in its denominator: both
 categories were already automatable.
 
 **Health colours** — 🟢 at or above the 80% target · 🟡 60-79% · 🔴 below 60%.
-The Backlog is considered healthy while it stays under **3%** of the baseline.
+The Backlog is considered healthy up to **3%** of the baseline. Both are judged on
+the figure as it is shown, to one decimal.
 
 **Production Sanity** — tests carrying the `prod_sanity` label, executed only
 in production. It is a baseline of its own, counted separately from the
@@ -131,10 +171,11 @@ Testim, then Playwright. A test can carry more than one, so each row is
 attributed to the **newest** framework that covers it — the percentages add up
 to 100% and no row is counted twice. A Playwright test carries "Automation
 Status" = automated **plus** the `playwright` label; Testim and Java have their
-own status fields per BU. On the four BUs whose rules do not read the generic
-field (Kruidvat, Trekpleister, Marionnaud, Watsons Turkey) the label is what tells a
-Playwright case from an older one with the same field filled, so a case missing
-it is not counted. Mobile App uses its own tooling (the "Automation MAPP Tool"
+own status fields per BU. On Kruidvat, Trekpleister, Watsons Turkey and Watsons Ukraine
+the generic field counts only on a case carrying the `playwright` label, and on
+Marionnaud only with the `playwright` or the `java` one: the label is what tells
+such a case from an older one with the same field filled, so a case missing it is
+not counted. Mobile App uses its own tooling (the "Automation MAPP Tool"
 field).
 
 **Which countries a Testim script covers** — read from "Testim Country
@@ -156,48 +197,32 @@ mobile); the two parts add up to the whole. Unit and date are shown beside
 them; a coefficient shared by several BUs is marked "(default)". Shown on the
 Big No-Regression baseline only. A BU with no coefficient shows no figure.
 
-**Leakage** — counted per release, the way Delivery's quality report counts
-it. A release is a fixVersion of the BU's main release stream (hotfixes are not
-releases). **UAT issues** are every Bug with that fixVersion, whatever its
-status, and the Defects with that fixVersion created since the previous release
-shipped. **Leaked** are the Production Incidents created from the release date
-to the next release's date (to date, while the next one has not shipped),
-without those Delivery leaves out: cancelled, no root cause yet, a root cause
-of Requirement/Documentation, new requirement, non reproducible, expected
-behaviour, data issue, duplicate, security issue, not applicable or not a bug,
-and app components or labels (on Kruidvat, the incidents owned by the MAPP
-Squad too). **Leakage ratio** = leaked ÷ UAT issues, limit
-25%; **High & Highest** = leaked High/Highest ÷ all UAT issues, limit 10%.
-Every excluded incident and every Defect left out is listed with the reason.
-Delivery starts Defects at a UAT start date Jira does not hold, so a ratio can
-differ from the report by a ticket or two; tickets edited after a report was
-sent change it too. The BU comes from the Jira project: EE20 (Eastern Europe)
-and SD20 (Superdrug & Savers) serve several BUs and are shown as groups.
-
-Each leaked incident gets an **AI proposal**: whether UAT could have caught it,
-a category (proposed by the dashboard, to be validated by the QA team), a
-rationale with the evidence it used, and the TestRail case that should have
-covered it — chosen among cases linked to the incident or similar to it, never
-presented as coverage below 0.6 confidence. The coverage gap (manual,
-automated, no test case) follows that case's status in the Backlog. These are
-proposals, labelled as the AI's everywhere they appear, including the Excel
-export. **Trend** and **All BUs** sort each leaked incident by what it means
-for automation: no test case or a manual test only (not covered: what an
-extended automated production suite should add), an automated test that
-missed it, not UAT-detectable, unclear, or not analysed yet. A BU's AI figures
-are shown only once every leak of the release is analysed.
-
-**Freshness** — the numbers are loaded from TestRail once a day, by the first
+@@LEAKAGE@@**Freshness** — the numbers are loaded from TestRail once a day, by the first
 visit of the day, and then served from cache for the rest of it, so every
 other visit is instant.  The "Updated …" label next to the tabs shows their
 real age; the ↻ next to it forces a reload at any time (it re-reads TestRail,
 so it takes a few minutes while TestRail limits its API).
+The Mobile App, Martech and the Next Gen beta are read later, the first time
+somebody opens them that day.
 """.strip()
+    .replace("@@LEAKAGE@@", _LEAKAGE_MD if features.LEAKAGE else ""))
 
 
 # Compact variant embedded in Dexter's system prompt.  Same rules, phrased for a
 # model rather than a reader (kept terse to save context tokens).
-METHODOLOGY_FOR_LLM = """
+_LEAKAGE_FOR_LLM = """
+- Leakage is per RELEASE (a fixVersion of the main stream, not a hotfix):
+  UAT issues = every Bug of the fixVersion + its Defects created since the
+  previous release; leaked = Production Incidents from the release date to
+  the next release (or to date), minus Delivery's exclusions (cancelled, no
+  root cause, non-defect root causes, app components/labels, KV's MAPP Squad).  Ratio = leaked
+  ÷ UAT issues (limit 25%); High & Highest = leaked High/Highest ÷ ALL UAT
+  issues (limit 10%).  EE20 and SD20 are multi-BU groups — never split them or
+  attribute them to a single BU.  The AI's verdicts are proposals: always
+  say that a verdict or category comes from the AI.
+""".lstrip()
+
+METHODOLOGY_FOR_LLM = ("""
 - Data is pulled from TestRail; DEPRECATED cases are ALWAYS excluded.
 - Backlog vs Partially Automated: a row is BACKLOG only when its case has no
   automated row anywhere; if the case is automated in another country/device the
@@ -277,16 +302,7 @@ METHODOLOGY_FOR_LLM = """
   manual effort of all tests, × automated rows = effort saved, × Backlog rows
   = what the backlog would add.  Big No-Regression only; never estimate a
   saving for a BU with no coefficient.
-- Leakage is per RELEASE (a fixVersion of the main stream, not a hotfix):
-  UAT issues = every Bug of the fixVersion + its Defects created since the
-  previous release; leaked = Production Incidents from the release date to
-  the next release (or to date), minus Delivery's exclusions (cancelled, no
-  root cause, non-defect root causes, app components/labels, KV's MAPP Squad).  Ratio = leaked
-  ÷ UAT issues (limit 25%); High & Highest = leaked High/Highest ÷ ALL UAT
-  issues (limit 10%).  EE20 and SD20 are multi-BU groups — never split them or
-  attribute them to a single BU.  The AI's verdicts are proposals: always
-  say that a verdict or category comes from the AI.
-- Testim rows take their countries from "Testim Country Coverage", NOT from
+@@LEAKAGE@@- Testim rows take their countries from "Testim Country Coverage", NOT from
   multi_countries: only the countries named there count as automated.  Sole
   exception, Watsons Turkey (one country): a BLANK Testim Country Coverage falls
   back to multi_countries, unless multi_countries also names another BU's
@@ -294,3 +310,4 @@ METHODOLOGY_FOR_LLM = """
   "Automation Status" automates nothing on its own (only with the playwright
   label); a "To be updated" in it still beats Automated, as everywhere.
 """.strip()
+    .replace("@@LEAKAGE@@", _LEAKAGE_FOR_LLM if features.LEAKAGE else ""))

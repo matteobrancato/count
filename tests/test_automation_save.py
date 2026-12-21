@@ -122,53 +122,32 @@ class TestArithmetic:
         assert "e" not in sv.fmt_coefficient(0.0000412)
 
 
-class TestOnTheTab:
-    @staticmethod
-    def _render(cfg):
-        from streamlit.testing.v1 import AppTest
+def _panel(monkeypatch, cfg, s, rows=None) -> str:
+    from src.ui import backlog_tab as bl
+    monkeypatch.setattr(bl.automation_save, "config_for", lambda bu, scope: cfg)
+    return bl._automation_save_html("Drogas", "website", s, rows)
 
-        def page(unit, as_of, coefficient, is_default):
-            from src import automation_save
-            from src.ui import backlog_tab
-            original = automation_save.config_for
-            automation_save.config_for = (
-                lambda bu, scope: automation_save.Config(unit, as_of, coefficient,
-                                                         is_default))
-            try:
-                backlog_tab._automation_save_line(
-                    "Drogas", "website",
-                    {"automated": 1_800, "backlog": 50, "total": 2_000})
-            finally:
-                automation_save.config_for = original
 
-        at = AppTest.from_function(
-            page, args=(cfg.unit, cfg.as_of, cfg.coefficient, cfg.is_default),
-            default_timeout=30)
-        at.run()
-        assert not at.exception
-        return (" ".join(m.value for m in at.markdown)
-                + " ".join(c.value for c in at.caption)
-                + " HELP: " + " ".join(m.help or "" for m in at.markdown))
+class TestInTheWindow:
+    COUNTS = {"automated": 1_800, "backlog": 50, "total": 2_000}
 
-    def test_configured_figures_are_shown_with_their_unit_and_date(self):
-        text = self._render(sv.Config("MD per release cycle", "2026-09", 0.005))
-        line, help_text = text.split(" HELP: ")
-        assert "`9.0` saved" in line
-        assert "**Manual effort, all tests** `10.0`" in line
-        assert "`+0.25`" in line and "50 configurations" in line
-        assert "**Per configuration** `0.00500`" in line and "(default)" not in line
-        # Unit and date sit in the line's small info popup, not in the line.
-        assert "MD per release cycle, as of 2026-09" in help_text
-        assert "MD per release cycle" not in line and "—" not in line
+    def test_configured_figures_are_shown_with_their_unit_and_date(self, monkeypatch):
+        out = _panel(monkeypatch, sv.Config("MD per release cycle", "2026-09", 0.005),
+                     self.COUNTS)
+        assert "<small>MD per release cycle, as of 2026-09</small>" in out
+        assert "<b>9.0</b><span>of 10.0 manual effort for all tests</span>" in out
+        assert "<dt>Backlog would add (50 configurations)</dt><dd>+0.25</dd>" in out
+        assert "<dt>Per configuration</dt><dd>0.00500</dd>" in out
 
-    def test_a_default_coefficient_is_labelled_as_such(self):
-        text = self._render(sv.Config("MD per release cycle", "", 0.003, True))
-        assert "`0.00300` (default)" in text
+    def test_a_default_coefficient_is_labelled_as_such(self, monkeypatch):
+        out = _panel(monkeypatch, sv.Config("MD per release cycle", "", 0.003, True),
+                     self.COUNTS)
+        assert "<dt>Per configuration (default)</dt><dd>0.00300</dd>" in out
 
-    def test_missing_figures_say_so_and_show_no_number(self):
-        text = self._render(sv.Config("", "", None))
-        assert "no coefficient configured for Drogas yet" in text
-        assert "`" not in text
+    def test_missing_figures_say_so_and_show_no_number(self, monkeypatch):
+        out = _panel(monkeypatch, sv.Config("", "", None), self.COUNTS)
+        assert "No coefficient configured for Drogas yet" in out
+        assert "<dd>" not in out and "panel-figure" not in out
 
 
 class TestTheSummaryTable:
@@ -244,27 +223,16 @@ class TestTheDeviceSplit:
         assert "<i>Desktop</i><b>6.0</b><i>Mobile</i><b>3.0</b>" in out
         assert "of 10.0" in out
 
-    def test_the_detail_line_shows_the_split(self):
-        from streamlit.testing.v1 import AppTest
+    def test_the_window_shows_the_split(self, monkeypatch):
+        rows = self._rows([("Desktop", "automated"), ("Mobile", "automated"),
+                           ("Mobile", "automated")])
+        out = _panel(monkeypatch, sv.Config("MD", "", 0.5),
+                     {"automated": 3, "backlog": 0, "total": 3}, rows)
+        assert "<b>1.5</b>" in out
+        assert "<dt>Desktop</dt><dd>0.5</dd></div><div><dt>Mobile</dt><dd>1.0</dd>" in out
 
-        def page():
-            import pandas as pd
-
-            from src import automation_save
-            from src.ui import backlog_tab
-            original = automation_save.config_for
-            automation_save.config_for = (
-                lambda bu, scope: automation_save.Config("MD", "", 0.5))
-            try:
-                rows = pd.DataFrame({"device": ["Desktop", "Mobile", "Mobile"],
-                                     "category": ["automated"] * 3})
-                backlog_tab._automation_save_line(
-                    "Drogas", "website", {"automated": 3, "backlog": 0, "total": 3}, rows)
-            finally:
-                automation_save.config_for = original
-
-        at = AppTest.from_function(page, default_timeout=30)
-        at.run()
-        assert not at.exception
-        text = " ".join(m.value for m in at.markdown)
-        assert "Desktop `0.5`, Mobile `1.0` saved" in text
+    def test_one_device_is_not_split_into_itself(self, monkeypatch):
+        rows = self._rows([("API", "automated")])
+        out = _panel(monkeypatch, sv.Config("MD", "", 0.5),
+                     {"automated": 1, "backlog": 0, "total": 1}, rows)
+        assert "<dt>Mobile</dt>" not in out

@@ -34,11 +34,14 @@ def _load():
     failure is shown, never turned into zeros."""
     try:
         with st.spinner("Reading Next Gen from BrowserStack…"):
-            return ng.load()
+            loaded = ng.load()
     except ng.BrowserStackError as exc:
+        freshness.note_read("next_gen_bs", None)
         logger.warning("Next Gen could not be read from BrowserStack: %s", exc)
         st.error(f"Next Gen could not be read from BrowserStack: {exc}")
         return None
+    freshness.note_read("next_gen_bs", loaded[1])
+    return loaded
 
 
 def _xlsx(frame: pd.DataFrame, sheet: str):
@@ -96,11 +99,11 @@ def render() -> None:
     loaded = _load()
     if loaded is None:
         return
-    cases, read_at = loaded
+    cases, _read_at = loaded
     live = [c for c in cases if c.counted]
     st.caption(
         f"{len(cases):,} cases in project {ng.PROJECT}, {len(live):,} of them live "
-        f"regression cases · read {freshness.relative_time(read_at)}")
+        f"regression cases")
 
     # ── 1. like for like with the section next door ───────────────────────────
     same = ng.same_rule_rows(cases)

@@ -1,4 +1,6 @@
 [lint]
-# Defaults (E, F) plus sorted imports.  Import order was never enforced and
-# had drifted in six modules; a linter rule is the only thing that keeps it.
-extend-select = ["I"]
+# Spelled out, not left to Ruff's defaults: those grew with 0.16 and turned a
+# clean tree into 83 findings without one line of code changing.  Pyflakes, the
+# pycodestyle errors that are bugs, and sorted imports — import order was never
+# enforced and had drifted in six modules.
+select = ["E4", "E7", "E9", "F", "I"]

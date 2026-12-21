@@ -1,7 +1,7 @@
 """The Business Unit window, and the page around it.
 
-A click on a BU in the Backlog table opens a window with its Detail, Coverage,
-Leakage and Trend, where there used to be a dropdown and three tabs.  What can
+A click on a BU in the Backlog table opens a window with its Detail and Coverage,
+where there used to be a dropdown and three tabs.  What can
 go wrong is quiet: a row that does not carry its BU, a table drawn one click
 behind the window, a BU name that breaks the markup, a tab that is lost in the
 move.  These tests hold those, and the previous layout kept beside the new one.
@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 import streamlit as st
 
-from src import freshness, martech
+from src import features, freshness, martech
 from src.ui import backlog_tab as bl
 from src.ui import bu_popup, isolation, martech_tab
 from src.ui import global_filter as gf
@@ -129,9 +129,13 @@ class TestWindow:
         bu_popup.open_for("mobile_app", "Kruidvat")
         assert seen["title"] == f"Kruidvat · {gf.scope_label('mobile_app')}"
 
-    def test_it_holds_what_the_old_tabs_held(self):
-        labels = [label for label, _fn, _anim in bu_popup._sections()]
-        assert labels == ["🔎 Detail", "📐 Coverage", "🐞 Leakage", "📈 Trend"]
+    def test_it_holds_what_the_old_tabs_held(self, monkeypatch):
+        def labels():
+            return [label for label, _fn, _anim in bu_popup._sections()]
+        monkeypatch.setattr(bu_popup.features, "LEAKAGE", False)
+        assert labels() == ["🔎 Detail", "📐 Coverage"]
+        monkeypatch.setattr(bu_popup.features, "LEAKAGE", True)
+        assert labels() == ["🔎 Detail", "📐 Coverage", "🐞 Leakage", "📈 Trend"]
 
     def test_opening_it_starts_its_run_picker_on_the_tables_run(self, monkeypatch):
         st.session_state.clear()
@@ -202,11 +206,12 @@ class TestTableAndWindowAgree:
 
 # ── the page ─────────────────────────────────────────────────────────────────
 class TestPage:
-    def test_the_tabs_are_the_table_and_the_cross_bu_view(self):
+    def test_the_page_is_the_table_plus_the_cross_bu_view_while_leakage_is_on(self):
         import app
         labels = [label for label, _fn, _anim in app._SECTIONS]
         assert labels[0] == "📋 Backlog"
-        assert len(labels) == 2 and "All BUs" in labels[1]
+        assert len(labels) == (2 if features.LEAKAGE else 1)
+        assert not features.LEAKAGE or "All BUs" in labels[1]
         assert not any("Previous" in label for label in labels)
         for gone in ("Detail", "Coverage", "Trend"):
             assert not any(gone in label for label in labels), gone    # in the window now
@@ -357,8 +362,8 @@ class TestMartechScope:
 
     def test_the_overview_and_the_hygiene_checks_say_they_do_not_apply(self):
         from src.ui import data_quality
-        assert data_quality._has_baseline("website") is True
-        assert data_quality._has_baseline("martech") is False
+        assert data_quality.applies_to("website") is True
+        assert data_quality.applies_to("martech") is False
         assert data_quality.finding_count("martech") is None
 
 

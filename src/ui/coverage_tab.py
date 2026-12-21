@@ -3,8 +3,9 @@
 Output mirrors the manual "coverage_outputs_<BU>.xlsx" Chiara produces:
   * Section names normalised by auto-stripping dominant "container roots"
     (e.g. "SD" or "WTR > Root") so the rows match the Excel "Main Category".
-  * Desktop / Mobile / Unspecified columns count EXPANDED rows — a case
-    automated for both devices counts twice.
+  * One column per device the automated rows are on — Desktop and Mobile, iOS
+    and Android for the Mobile App, API for Microservices — counting EXPANDED
+    rows: a case automated for both devices counts twice.
   * Coverage % on the baseline view divides EXPANDED ROWS, reusing the Backlog
     tab's own classified frame — so both tabs report one number for a BU, by
     construction rather than by coincidence (locked by tests/test_business_rules
@@ -34,7 +35,7 @@ Layout per view
 ───────────────
   * Headline metrics: Total · Automated · Backlog · Coverage
   * Granularity slider (0 = Main Category, 1 = Secondary, 2-3 = deeper)
-  * Table — Area | Total | Desktop | Mobile [| Unspecified] | Automated | Coverage %
+  * Table — Area | Total | one column per device | Automated | Coverage %
   * Pie chart — share of automated rows per area
   * Bar chart — coverage % per area (sorted, zero rows pushed to the bottom)
 """
@@ -108,6 +109,22 @@ def _bu_frames(scope: str, bu: str,
     non_dep = raw_bu[raw_bu["deprecated"] == False]  # noqa: E712
     non_dep, _n_other_bu = _filter_to_bu_countries(non_dep, rules_bu)
     return "ok", non_dep, auto_bu
+
+
+# Device columns, in the order a reader expects them; a device this list does not
+# know is still a column, after these, rather than rows filed under another name.
+_DEVICE_ORDER = ("Desktop", "Mobile", "iOS", "Android", "API", "Unspecified")
+
+
+def _devices_in(rows: pd.DataFrame) -> list[str]:
+    """The devices the rows are on, in the usual order.  Everything that was not
+    Desktop or Mobile used to be added up as "Unspecified": the Mobile App table
+    read Desktop 0, Mobile 0, Unspecified 54, and Microservices filed every API
+    test there — a device TestRail states, under a label that says it does not."""
+    if rows.empty or "device" not in rows.columns:
+        return []
+    found = {str(d) for d in rows["device"].dropna().unique()}
+    return [d for d in _DEVICE_ORDER if d in found] + sorted(found - set(_DEVICE_ORDER))
 
 
 # ── section helpers ──────────────────────────────────────────────────────────
@@ -200,8 +217,8 @@ def _coverage_table(
     Returns
     -------
     (df, container_chain)
-        df columns: section, total, desktop, mobile, unspecified,
-                    automated, auto_unique, coverage_pct
+        df columns: section, total, one "dev_<device>" per device the
+                    automated rows are on, automated, auto_unique, coverage_pct
         container_chain : the auto-stripped roots (for display).
     """
     if non_dep.empty:
@@ -231,35 +248,21 @@ def _coverage_table(
     grouped = work.groupby("section", dropna=False).agg(**aggs).reset_index()
     grouped["auto_unique"] = grouped["auto_unique"].astype(int)
 
-    # Desktop / Mobile / Unspecified EXPANDED row counts.
-    # Slice to just the 3 columns we need — avoids copying the full auto_bu DataFrame
+    # EXPANDED row counts, one column per device that occurs.
+    # Slice to just the 2 columns we need — avoids copying the full auto_bu DataFrame
     # (which carries ~20 columns) just to add the "section" derived column.
-    desktop_map:     dict[str, int] = {}
-    mobile_map:      dict[str, int] = {}
-    unspecified_map: dict[str, int] = {}
-    if not auto_bu.empty and "section_path" in auto_bu.columns:
+    devices = _devices_in(auto_bu)
+    dev_cols = [f"dev_{d}" for d in devices]
+    if devices and "section_path" in auto_bu.columns:
         ap = auto_bu[["section_path", "device"]].copy()
         ap["section"] = ap["section_path"].fillna("").map(
             lambda p: _section_for_path(p, chain, depth_offset)
         )
         dev_grp = ap.groupby(["section", "device"]).size().unstack(fill_value=0)
-        for dev_name, target in [("Desktop", desktop_map),
-                                  ("Mobile",  mobile_map)]:
-            if dev_name in dev_grp.columns:
-                target.update(dev_grp[dev_name].to_dict())
-        # "Unspecified" is a catch-all for any non-Desktop/Mobile device —
-        # including Microservices's "API" — so the automated total stays correct
-        # (automated = desktop + mobile + unspecified).
-        other_cols = [c for c in dev_grp.columns if c not in ("Desktop", "Mobile")]
-        if other_cols:
-            unspecified_map.update(dev_grp[other_cols].sum(axis=1).to_dict())
-
-    grouped["desktop"]     = grouped["section"].map(desktop_map).fillna(0).astype(int)
-    grouped["mobile"]      = grouped["section"].map(mobile_map).fillna(0).astype(int)
-    grouped["unspecified"] = grouped["section"].map(unspecified_map).fillna(0).astype(int)
-    grouped["automated"]   = (
-        grouped["desktop"] + grouped["mobile"] + grouped["unspecified"]
-    )
+        for name, col in zip(devices, dev_cols):
+            grouped[col] = grouped["section"].map(dev_grp[name]).fillna(0).astype(int)
+    grouped["automated"] = (grouped[dev_cols].sum(axis=1).astype(int) if dev_cols
+                            else 0)
 
     # Denominator.  With *expanded* (the Backlog tab's classified baseline rows)
     # every column is on the SAME basis — expanded rows — so Coverage % here is
@@ -301,8 +304,8 @@ def _coverage_table(
         lambda v: v.split(" > ")[-1].strip() if isinstance(v, str) else v)
     grouped["section_url"] = _section_urls(grouped)
 
-    cols = ["section", "area", "section_url", "total", "desktop", "mobile",
-            "unspecified", "automated", "auto_unique", "coverage_pct"]
+    cols = ["section", "area", "section_url", "total", *dev_cols,
+            "automated", "auto_unique", "coverage_pct"]
     return grouped[[c for c in cols if c in grouped.columns]], chain
 
 
@@ -382,12 +385,11 @@ def _build_pie(cov: pd.DataFrame, color_map: dict[str, str]) -> alt.Chart | None
         other = pd.DataFrame([{
             "section":      f"Other ({n_tail} areas)",
             "total":        int(tail["total"].sum()),
-            "desktop":      int(tail["desktop"].sum()),
-            "mobile":       int(tail["mobile"].sum()),
-            "unspecified":  int(tail["unspecified"].sum()),
+            **{c: int(tail[c].sum()) for c in tail.columns if c.startswith("dev_")},
             "automated":    int(tail["automated"].sum()),
-            "auto_unique":  int(tail["auto_unique"].sum()),
-            "coverage_pct": round(float(tail["auto_unique"].sum())
+            # Rows over rows, like every other slice: this one divided unique
+            # CASES by rows, and read far lower than the areas it stands for.
+            "coverage_pct": round(float(tail["automated"].sum())
                                   / float(tail["total"].sum()) * 100, 1)
                             if tail["total"].sum() else 0.0,
         }])
@@ -405,10 +407,10 @@ def _build_pie(cov: pd.DataFrame, color_map: dict[str, str]) -> alt.Chart | None
         order=alt.Order("automated:Q", sort="descending"),
         tooltip=[
             alt.Tooltip("section:N",      title="Area"),
-            alt.Tooltip("total:Q",        title="Total cases", format=","),
-            alt.Tooltip("desktop:Q",      title="Desktop",     format=","),
-            alt.Tooltip("mobile:Q",       title="Mobile",      format=","),
-            alt.Tooltip("automated:Q",    title="Automated",   format=","),
+            alt.Tooltip("total:Q",        title="Total rows", format=","),
+            *(alt.Tooltip(f"{c}:Q", title=c.removeprefix("dev_"), format=",")
+              for c in data.columns if c.startswith("dev_")),
+            alt.Tooltip("automated:Q",    title="Automated rows", format=","),
             alt.Tooltip("coverage_pct:Q", title="Coverage %",  format=".1f"),
         ],
     )
@@ -517,9 +519,9 @@ def _build_coverage_bar(cov: pd.DataFrame, color_map: dict[str, str]) -> alt.Cha
             # the Coverage Table below, where Streamlit's LinkColumn is native.
             tooltip=[
                 alt.Tooltip("section:N",      title="Area"),
-                alt.Tooltip("total:Q",        title="Total cases",        format=","),
-                alt.Tooltip("auto_unique:Q",  title="Automated (unique)", format=","),
-                alt.Tooltip("coverage_pct:Q", title="Coverage %",         format=".1f"),
+                alt.Tooltip("total:Q",        title="Total rows",     format=","),
+                alt.Tooltip("automated:Q",    title="Automated rows", format=","),
+                alt.Tooltip("coverage_pct:Q", title="Coverage %",     format=".1f"),
             ],
         )
     )
@@ -692,7 +694,9 @@ def _render_coverage_section(
                  "Backlog tab, so the two agree.")
     if show_target:
         c4.metric("Coverage", f"{cov_pct:.1f}%",
-                  delta=f"{cov_pct - COVERAGE_TARGET:+.1f}% vs {COVERAGE_TARGET:.0f}% target",
+                  # Points, not "%": 16.1% against 80% is 63.9 points short, and
+                  # "-63.9%" says something else (four fifths less).
+                  delta=f"{cov_pct - COVERAGE_TARGET:+.1f} pts vs {COVERAGE_TARGET:.0f}% target",
                   delta_color="normal", help=_cov_help)
     else:
         c4.metric("Coverage", f"{cov_pct:.1f}%", help=_cov_help)
@@ -729,13 +733,12 @@ def _render_coverage_section(
     # (The auto-stripped container chain used to be spelled out here; it is
     # TestRail-folder trivia, not something a manager acts on.)
     display = cov.copy()
+    dev_cols = [c for c in cov.columns if c.startswith("dev_")]
     # Add a Total row at the bottom (matching the Excel format)
     total_row = pd.DataFrame([{
         "section":      "Total",
         "total":        int(cov["total"].sum()),
-        "desktop":      int(cov["desktop"].sum()),
-        "mobile":       int(cov["mobile"].sum()),
-        "unspecified":  int(cov["unspecified"].sum()),
+        **{c: int(cov[c].sum()) for c in dev_cols},
         "automated":    int(cov["automated"].sum()),
         "auto_unique":  int(cov["auto_unique"].sum()),
         "coverage_pct": cov_pct,
@@ -743,12 +746,7 @@ def _render_coverage_section(
     }])
     display = pd.concat([display, total_row], ignore_index=True)
 
-    # Only show Unspecified column if any value is non-zero (typically Microservices)
-    show_unspecified = bool(display["unspecified"].sum() > 0)
-    cols = ["section", "total", "desktop", "mobile"]
-    if show_unspecified:
-        cols.append("unspecified")
-    cols += ["automated", "coverage_pct"]
+    cols = ["section", "total", *dev_cols, "automated", "coverage_pct"]
     # Link column only when there is something to link — a column of empty
     # cells would just take width away from the numbers.
     has_links = ("section_url" in display.columns
@@ -769,14 +767,13 @@ def _render_coverage_section(
                       else f"Area (depth +{depth_offset})"),
                 width="large"),
             "total":        st.column_config.NumberColumn(
-                "Total",
+                "Total", format="localized",
                 help="Baseline rows (case × country × device) in this area — "
                      "the Backlog tab's basis."),
-            "desktop":      st.column_config.NumberColumn("Desktop"),
-            "mobile":       st.column_config.NumberColumn("Mobile"),
-            "unspecified":  st.column_config.NumberColumn("Unspecified"),
+            **{c: st.column_config.NumberColumn(c.removeprefix("dev_"), format="localized")
+               for c in dev_cols},
             "automated":    st.column_config.NumberColumn(
-                auto_label,
+                auto_label, format="localized",
                 help="Sum of expanded rows per device.  Matches the Excel \"Total\" column."),
             "section_url":  st.column_config.LinkColumn(
                 "TestRail", width="small", display_text="open ↗",
@@ -850,6 +847,15 @@ _GRAN_HELP = ("Section depth: Main = top-level category (auto-detected, strips "
               "Sub 2 / Sub 3 = deeper levels.")
 
 
+def start_on(scope: str, bu: str, run: str) -> None:
+    """Have the Coverage of *bu* open on *run*, the one the reader is looking at.
+    A run with no view of its own here (Small No-Regression) starts on the
+    baseline, as it always did."""
+    options = _VIEW_OPTIONS_MAPP if scope == "mobile_app" else _VIEW_OPTIONS
+    view = next((v for v in options if v.split(" ", 1)[1] == run), options[0])
+    st.session_state[f"cov_view_{scope}_{bu}"] = view
+
+
 def _view_controls(scope: str, bu_choice: str) -> tuple[str, int]:
     """(view, section depth) from the control row.
 
@@ -867,8 +873,10 @@ def _view_controls(scope: str, bu_choice: str) -> tuple[str, int]:
     if view_key in st.session_state and st.session_state[view_key] not in options:
         del st.session_state[view_key]
     with st.container(gap="xxsmall"):
-        view = choice.pick("Coverage view", options, index=_VIEW_DEFAULT_INDEX,
-                           key=view_key)
+        # Seeded, not given as `index`: `start_on` may have set the key before the
+        # widget exists, and a widget with both is a warning on every run.
+        st.session_state.setdefault(view_key, options[_VIEW_DEFAULT_INDEX])
+        view = choice.pick("Coverage view", options, key=view_key)
         with st.container(key="cov_gran_row", horizontal=True,
                           vertical_alignment="center", gap="small"):
             st.markdown(
