@@ -116,6 +116,20 @@ class TestTheTilesAddUp:
         bl._detail_view(*key, {key: _expanded(cats)}, {}, run=bl.RUN_BIG)
         return drawn
 
+    def test_no_automation_save_panel_where_no_bu_has_a_coefficient(self, monkeypatch):
+        drawn = []
+        self._tiles(monkeypatch, {"automated": 1})
+        monkeypatch.setattr(bl.st, "markdown", lambda html, **k: drawn.append(html))
+        key = ("Kruidvat", "mobile_app")
+
+        def panels(table):
+            drawn.clear()
+            monkeypatch.setattr(bl.automation_save, "_secrets_table", lambda: table)
+            bl._detail_view(*key, {key: _expanded({"automated": 1}, "iOS")}, {}, run=bl.RUN_BIG)
+            return drawn[0]
+        assert "Automation save" not in panels({"default": 0.005})      # the Website's alone
+        assert "No coefficient configured for Kruidvat" in panels({"mobile_app": {"Drogas": 0.1}})
+
     def test_the_pivot_names_unknown_instead_of_other(self, monkeypatch):
         import types
         seen = []

@@ -1983,9 +1983,11 @@ def _detail_view(
     # ── Coverage, and what it saves ───────────────────────────────────────────
     # The time save is measured on the regression the BU runs, so it is shown
     # against that baseline only — never beside Small NR or Production Sanity,
-    # where its coefficient would be divided by the wrong count.
+    # where its coefficient would be divided by the wrong count.  Nor on a scope
+    # where no BU has a coefficient, as the table does with its column.
     panels = _coverage_panel_html(s)
-    if run == RUN_BIG:
+    if run == RUN_BIG and any(automation_save.config_for(b, scope).coefficient
+                              for b in global_filter.bus_for_scope(scope)):
         panels += _automation_save_html(bu, scope, s, expanded)
     st.markdown(f"<div class='panels'>{panels}</div>", unsafe_allow_html=True)
 
