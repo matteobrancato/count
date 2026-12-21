@@ -1,16 +1,22 @@
-"""Martech: the Testim automation BACKLOG of the MarTech Connect project.
+"""Martech: the Playwright automation BACKLOG of the MarTech Connect project.
 
 A second TestRail instance (aswatson.testrail.io) with its own account, and ONE
-plan, "Testim Automation BACKLOG".  There are no labels and no fields to read:
-the plan IS the backlog.  Each run is a Business Unit's country, each test a
-case to automate there, and the test's status says how far it has got.  The
-plan's own description gives four of the statuses a meaning —
+plan, "Playwright Automation BACKLOG" (3850; until 2026-12-21 its Testim
+predecessor, 3721).  There are no labels and no fields to read: the plan IS the
+backlog.  Each run is a Business Unit's country, each test a case to automate
+there, and the test's status says how far it has got.  The plan's own
+description says what the statuses mean —
 
-    Passed = merged · Accepted fail = PR raised · Failed = query raised to MQA
-    · N/A = not applicable
+    Passed = merged · Accepted fail = PR raised · Retest = reviewed and approved
+    for automation · Reviewed = fixed on MQA, to be approved · Failed = query
+    raised to MQA · N/A = not applicable
+    Blocked (no access / Adobe) and On hold (Marionnaud) are "not part of the
+    backlog calculation"
 
-— and the rest (To be tested, In Progress, Blocked, On hold, …) are shown under
-TestRail's own names rather than under a meaning nobody wrote down.
+— so a test is merged, in the backlog, blocked or on hold, or not applicable, and
+the first two are what is IN SCOPE.  It is the base of the weekly report too
+("113 of 211 in-scope tests").  Any other status is shown under TestRail's own
+name, and counts as backlog.
 
 Nothing here touches the main TestRail pipeline.  The instance, the account and
 the rate limit are different, so this module has its own session and its own
@@ -39,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 # The plan the backlog is read from, and the instance it lives on.  Neither is a
 # secret, so both are defaults that the secrets may override.
-PLAN_ID = 3721
+PLAN_ID = 3850
 DEFAULT_URL = "https://aswatson.testrail.io"
 
 # The secrets (see `credentials`).  Only the key is required: the account is the
@@ -196,11 +202,17 @@ def fetch_statuses() -> dict[int, str]:
 
 
 @st.cache_data(ttl=DAY_TTL, show_spinner=False)
+def _fetch_plan(plan: int) -> dict:
+    return {"plan": _get(f"get_plan/{plan}"), "read_at": time.time(),
+            "base_url": credentials().base_url}
+
+
 def fetch_plan() -> dict:
     """The backlog plan and the moment it was read: {"plan": …, "read_at": …,
-    "base_url": …}.  One request."""
-    plan = _get(f"get_plan/{plan_id()}")
-    return {"plan": plan, "read_at": time.time(), "base_url": credentials().base_url}
+    "base_url": …}.  One request.  The plan's id is part of the cache key: a new
+    plan is read at once, not the old one's counts under the new one's link until
+    the next daily reload."""
+    return _fetch_plan(plan_id())
 
 
 @st.cache_data(ttl=DAY_TTL, show_spinner=False)
@@ -231,9 +243,12 @@ PASSED = 1
 # What a status does for the backlog.  By LABEL, not by id: ids are this
 # instance's, and a status renamed in TestRail should follow its name.
 _NOT_APPLICABLE_LABELS = {"n/a", "na", "not applicable"}
-# Statuses still to be worked, in the order the work flows.  Anything TestRail
+# "Not part of the backlog calculation", in the plan's own words.
+_OUT_OF_BACKLOG_LABELS = {"blocked", "on hold"}
+# Statuses still to be worked, in the order the work flows: ready, being written,
+# PR raised, then the two that wait on a review or an answer.  Anything TestRail
 # adds later lands after them, by id, so it is shown rather than dropped.
-_OPEN_ORDER = (3, 9, 4, 5, 8, 10, 2, 6)
+_OPEN_ORDER = (3, 4, 9, 8, 10, 5, 2, 6)
 
 # A run is "KV NL", "IPXL BE", "WTR": the first word names the BU, and the
 # Marionnaud countries are their own tokens (MFR, MCH, …).
@@ -288,13 +303,27 @@ def _is_not_applicable(statuses: dict[int, str], status_id: int) -> bool:
     return label(statuses, status_id).strip().lower() in _NOT_APPLICABLE_LABELS
 
 
-def open_statuses(runs: list[Run], statuses: dict[int, str]) -> list[int]:
-    """The statuses that carry work, which occur in *runs*, in flow order.  A
-    status nobody uses is not a column."""
-    present = {sid for r in runs for sid in r.counts
-               if sid != PASSED and not _is_not_applicable(statuses, sid)}
+def _is_out_of_backlog(statuses: dict[int, str], status_id: int) -> bool:
+    return label(statuses, status_id).strip().lower() in _OUT_OF_BACKLOG_LABELS
+
+
+def _in_flow_order(present: set[int]) -> list[int]:
     ordered = [sid for sid in _OPEN_ORDER if sid in present]
     return ordered + sorted(present - set(ordered))
+
+
+def open_statuses(runs: list[Run], statuses: dict[int, str]) -> list[int]:
+    """The statuses the backlog is made of, which occur in *runs*, in flow order.
+    A status nobody uses is not a column."""
+    return _in_flow_order({sid for r in runs for sid in r.counts
+                           if sid != PASSED and not _is_not_applicable(statuses, sid)
+                           and not _is_out_of_backlog(statuses, sid)})
+
+
+def parked_statuses(runs: list[Run], statuses: dict[int, str]) -> list[int]:
+    """Blocked and On hold, where they occur: shown, never in the backlog."""
+    return _in_flow_order({sid for r in runs for sid in r.counts
+                           if _is_out_of_backlog(statuses, sid)})
 
 
 def _figures(runs: list[Run], statuses: dict[int, str]) -> dict[str, int]:
@@ -302,35 +331,42 @@ def _figures(runs: list[Run], statuses: dict[int, str]) -> dict[str, int]:
     merged = sum(r.counts.get(PASSED, 0) for r in runs)
     na = sum(n for r in runs for sid, n in r.counts.items()
              if _is_not_applicable(statuses, sid))
-    return {"Total": total, "Merged": merged, "Backlog": total - merged - na,
+    parked = sum(n for r in runs for sid, n in r.counts.items()
+                 if _is_out_of_backlog(statuses, sid))
+    scope = total - na - parked
+    return {"Total": total, "In Scope": scope, "Merged": merged,
+            "Backlog": scope - merged, "Blocked / On hold": parked,
             "Not Applicable": na}
 
 
 def progress(figures: dict[str, int]) -> float:
-    """Merged over what is left to merge once the not-applicable ones are out —
-    the same shape as Coverage vs Automatable.  Not a coverage: this is the share
-    of a backlog, and it is never coloured against the 80% target."""
-    scope = figures["Total"] - figures["Not Applicable"]
+    """Merged over the tests in scope (merged + backlog).  Not a coverage: this is
+    the share of a backlog, and it is never coloured against the 80% target."""
+    scope = figures["In Scope"]
     return round(figures["Merged"] / scope * 100, 1) if scope else 0.0
 
 
 def _frame(groups: dict[str, list[Run]], statuses: dict[int, str], key: str) -> pd.DataFrame:
     every = [r for rs in groups.values() for r in rs]
-    cols = open_statuses(every, statuses)
+    cols = open_statuses(every, statuses) + parked_statuses(every, statuses)
     rows = []
     for name, rs in groups.items():
         f = _figures(rs, statuses)
-        rows.append({key: name, "Runs": len(rs), **f,
+        rows.append({key: name, "Runs": len(rs),
+                     **{k: f[k] for k in ("Total", "In Scope", "Merged", "Backlog")},
+                     # Blocked and On hold each have their column, so their sum
+                     # is left to the window's tile.
                      **{label(statuses, sid): sum(r.counts.get(sid, 0) for r in rs)
                         for sid in cols},
+                     "Not Applicable": f["Not Applicable"],
                      "Progress %": progress(f)})
     return pd.DataFrame(rows)
 
 
 def summary(runs: list[Run], statuses: dict[int, str],
             order: list[str] | None = None) -> pd.DataFrame:
-    """One row per Business Unit: its tests, how many are merged, the backlog,
-    one column per status that occurs, and the progress.  *order* ranks the BUs
+    """One row per Business Unit: its tests, how many are in scope, merged and in
+    the backlog, one column per status that occurs, and the progress.  *order* ranks the BUs
     the way the dashboard lists them; any BU not in it follows alphabetically."""
     groups: dict[str, list[Run]] = {}
     for r in runs:

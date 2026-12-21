@@ -1,4 +1,4 @@
-"""Martech: the backlog of the Testim automation plan, read from a second
+"""Martech: the backlog of the Playwright automation plan, read from a second
 TestRail instance.  The numbers come from one plan and no label, so what is
 tested here is that none of them can be lost, double-counted or invented on the
 way from TestRail's counts to the table: every test lands in exactly one BU row,
@@ -25,7 +25,7 @@ def _run(run_id, name, **counts):
 
 
 def _plan(*runs):
-    return {"name": "Testim Automation BACKLOG",
+    return {"name": "Playwright Automation BACKLOG",
             "entries": [{"name": r["name"], "runs": [r]} for r in runs]}
 
 
@@ -99,12 +99,16 @@ class TestSummary:
     def test_every_row_adds_up(self, plan):
         table = mt.summary(mt.runs_in_plan(plan), STATUSES)
         for _, r in table.iterrows():
-            assert r["Merged"] + r["Backlog"] + r["Not Applicable"] == r["Total"], r["BU"]
+            assert r["Merged"] + r["Backlog"] == r["In Scope"], r["BU"]
+            assert (r["In Scope"] + r["Blocked"] + r["On hold"] + r["Not Applicable"]
+                    == r["Total"]), r["BU"]
 
-    def test_backlog_is_every_status_but_passed_and_na(self, plan):
+    def test_blocked_and_on_hold_are_not_in_the_backlog(self, plan):
+        """The plan's description: "not part of the backlog calculation"."""
         table = mt.summary(mt.runs_in_plan(plan), STATUSES).set_index("BU")
         kv = table.loc["Kruidvat"]
-        assert (kv["Total"], kv["Merged"], kv["Not Applicable"], kv["Backlog"]) == (16, 2, 1, 13)
+        assert (kv["Total"], kv["Merged"], kv["Not Applicable"], kv["Blocked"]) == (16, 2, 1, 9)
+        assert (kv["In Scope"], kv["Backlog"]) == (6, 4)
 
     def test_a_status_column_is_the_sum_of_that_status(self, plan):
         table = mt.summary(mt.runs_in_plan(plan), STATUSES).set_index("BU")
@@ -112,7 +116,7 @@ class TestSummary:
         assert table.loc["Marionnaud", "On hold"] == 10
         # and the columns of the open statuses add up to the backlog
         status_cols = [c for c in table.columns if c in STATUSES.values()
-                       and c not in ("Passed", "N/A")]
+                       and c not in ("Passed", "N/A", "Blocked", "On hold")]
         assert (table[status_cols].sum(axis=1) == table["Backlog"]).all()
 
     def test_only_statuses_that_occur_are_columns(self, plan):
@@ -141,7 +145,7 @@ class TestSummary:
         assert mt.summary(runs, renamed).loc[0, "Not Applicable"] == 1
         gone = {k: v for k, v in STATUSES.items() if k != 7}
         row = mt.summary(runs, gone).loc[0]
-        assert row["Not Applicable"] == 0 and row["Backlog"] == 3    # kept in the backlog
+        assert row["Not Applicable"] == 0 and row["Backlog"] == 1    # kept in the backlog
 
     def test_unknown_runs_get_a_row_of_their_own(self, plan):
         bus = list(mt.summary(mt.runs_in_plan(plan), STATUSES)["BU"])
@@ -162,14 +166,74 @@ class TestSummary:
 
 
 class TestProgress:
-    def test_it_is_merged_over_what_is_left_after_na(self):
-        assert mt.progress({"Total": 12, "Merged": 2, "Backlog": 9, "Not Applicable": 1}) == 18.2
+    def test_it_is_merged_over_what_is_in_scope(self):
+        assert mt.progress({"In Scope": 11, "Merged": 2}) == 18.2
 
-    def test_a_bu_with_only_na_has_no_progress_not_a_crash(self):
-        assert mt.progress({"Total": 3, "Merged": 0, "Backlog": 0, "Not Applicable": 3}) == 0.0
+    def test_a_bu_with_nothing_in_scope_has_no_progress_not_a_crash(self):
+        assert mt.progress({"In Scope": 0, "Merged": 0}) == 0.0
 
     def test_it_reaches_a_hundred(self):
-        assert mt.progress({"Total": 4, "Merged": 4, "Backlog": 0, "Not Applicable": 0}) == 100.0
+        assert mt.progress({"In Scope": 4, "Merged": 4}) == 100.0
+
+
+class TestPlan3850:
+    """The plan as TestRail showed it on 2026-12-21, run by run (passed, blocked,
+    untested, retest, failed, on hold, N/A, accepted fail, in progress, reviewed)."""
+
+    RUNS = """
+        IPXL NL|18,57,0,3,0,0,26,4,0,6
+        IPXL BE|21,48,0,5,0,0,37,5,0,7
+        KV NL|9,24,0,2,0,0,32,1,0,10
+        KV BE|9,22,0,2,0,0,32,1,0,10
+        WTR|14,60,0,3,0,0,12,8,1,3
+        Trekpleister|0,6,0,0,1,0,1,0,0,0
+        DRG LT|7,14,0,0,0,0,9,0,0,0
+        DRG LV|7,14,0,0,0,0,9,0,0,0
+        SD|3,15,0,0,0,0,5,0,0,0
+        SV|1,8,0,0,0,0,2,0,0,0
+        MFR|1,0,0,0,0,73,0,0,0,0
+        MCH|0,0,0,0,0,65,0,0,0,0
+        MAT|1,0,0,0,0,63,0,0,0,0
+        MCZ|0,0,0,0,0,49,0,0,0,0
+        MRO|0,0,0,0,0,28,0,0,0,0
+        MIT|0,0,0,0,0,27,0,0,0,0
+        MSK|0,0,0,0,0,28,0,0,0,0
+        MHU|0,0,0,0,0,30,0,0,0,0
+        TPS UK|12,58,0,1,1,0,14,6,2,2
+        TPS IE|10,59,0,3,1,0,13,6,2,2
+    """
+    KEYS = ("passed_count", "blocked_count", "untested_count", "retest_count", "failed_count",
+            *(f"custom_status{n}_count" for n in range(1, 6)))
+
+    @pytest.fixture
+    def table(self):
+        lines = [ln.strip().split("|") for ln in self.RUNS.strip().splitlines()]
+        runs = [_run(i, name, **dict(zip(self.KEYS, map(int, counts.split(",")))))
+                for i, (name, counts) in enumerate(lines, 1)]
+        return mt.summary(mt.runs_in_plan(_plan(*runs)), STATUSES).set_index("BU")
+
+    def test_the_totals_are_the_plan_page_s(self, table):
+        sums = table.drop(columns="Progress %").sum()
+        assert sums["Total"] == 1151
+        assert {k: int(sums[k]) for k in ("Merged", "Accepted fail", "Blocked", "On hold", "Retest",
+                                          "Failed", "Not Applicable", "In Progress", "Reviewed")} == {
+            "Merged": 113, "Accepted fail": 31, "Blocked": 385, "On hold": 363, "Retest": 19,
+            "Failed": 3, "Not Applicable": 192, "In Progress": 5, "Reviewed": 40}
+
+    def test_the_scope_is_the_weekly_report_s(self, table):
+        """"113 of 211 in-scope tests", week 50."""
+        assert table["In Scope"].sum() == 211 and table["Backlog"].sum() == 98
+
+    def test_every_run_belongs_to_a_known_bu(self, table):
+        assert set(table.index) == set(mt.KNOWN_BUS)
+
+    def test_a_bu_on_hold_never_shows_a_bare_hundred(self, table):
+        """Marionnaud: 2 merged of 2 in scope, 363 on hold."""
+        from src.ui import martech_tab
+        assert tuple(table.loc["Marionnaud", ["In Scope", "Merged", "On hold", "Progress %"]]) == (
+            2, 2, 363, 100.0)
+        page = martech_tab._table_html(table.reset_index(), "", True)
+        assert "2 of 2 in scope" in page and ">363<" in page
 
 
 class TestOneBu:
@@ -183,11 +247,14 @@ class TestOneBu:
         runs = mt.runs_in_plan(plan)
         row = mt.summary(runs, STATUSES).set_index("BU").loc["Marionnaud"]
         figures = mt.bu_figures(runs, STATUSES, "Marionnaud")
-        assert figures == {k: int(row[k]) for k in ("Total", "Merged", "Backlog", "Not Applicable")}
+        shown = ("Total", "In Scope", "Merged", "Backlog", "Not Applicable")
+        assert {k: figures[k] for k in shown} == {k: int(row[k]) for k in shown}
+        assert figures["Blocked / On hold"] == row["Blocked"] + row["On hold"]
 
     def test_open_statuses_of_a_bu_are_only_its_own(self, plan):
         runs = [r for r in mt.runs_in_plan(plan) if r.bu == "Marionnaud"]
-        assert mt.open_statuses(runs, STATUSES) == [6]
+        assert mt.open_statuses(runs, STATUSES) == []
+        assert mt.parked_statuses(runs, STATUSES) == [6]
 
 
 class TestTestsFrame:
@@ -271,7 +338,7 @@ class TestConfiguration:
 
     def test_the_plan_defaults_and_can_be_overridden(self, monkeypatch):
         self._secrets(monkeypatch)
-        assert mt.plan_id() == 3721
+        assert mt.plan_id() == 3850
         self._secrets(monkeypatch, MARTECH_PLAN_ID="4000")
         assert mt.plan_id() == 4000
 
@@ -373,9 +440,20 @@ class TestFetches:
         monkeypatch.setattr(st, "secrets", {"MARTECH_TESTRAIL_API_KEY": "k",
                                             "TESTRAIL_USER": "me@example.com"}, raising=False)
         monkeypatch.setattr(mt, "_get", lambda endpoint: {"asked": endpoint})
-        out = mt.fetch_plan.__wrapped__()
-        assert out["plan"] == {"asked": "get_plan/3721"}
+        mt._fetch_plan.clear()
+        out = mt.fetch_plan()
+        assert out["plan"] == {"asked": "get_plan/3850"}
         assert out["base_url"] == "https://aswatson.testrail.io" and out["read_at"] > 0
+
+    def test_a_new_plan_is_read_at_once_not_the_old_one_from_the_cache(self, monkeypatch):
+        secrets = {"MARTECH_TESTRAIL_API_KEY": "k", "TESTRAIL_USER": "me@example.com"}
+        monkeypatch.setattr(st, "secrets", secrets, raising=False)
+        monkeypatch.setattr(mt, "_get", lambda endpoint: {"asked": endpoint})
+        mt._fetch_plan.clear()
+        assert mt.fetch_plan()["plan"] == {"asked": "get_plan/3850"}
+        secrets["MARTECH_PLAN_ID"] = "4000"
+        assert mt.fetch_plan()["plan"] == {"asked": "get_plan/4000"}
+        mt._fetch_plan.clear()
 
     def test_statuses_are_keyed_by_id_and_named_by_label(self, monkeypatch):
         monkeypatch.setattr(mt, "_get", lambda endpoint: [
@@ -408,4 +486,4 @@ class TestFetches:
 
     def test_the_plan_url_names_the_plan(self, monkeypatch):
         monkeypatch.setattr(st, "secrets", {}, raising=False)
-        assert mt.plan_url("https://x.example") == "https://x.example/index.php?/plans/view/3721"
+        assert mt.plan_url("https://x.example") == "https://x.example/index.php?/plans/view/3850"

@@ -47,14 +47,16 @@ A floating chat button (bottom-left, every tab) opens **Dexter**.
 
 ### Martech
 
-A fourth scope, **🎯 Martech**, shows the Testim automation backlog of the MarTech
-Connect project. It lives on **another TestRail instance** (aswatson.testrail.io) and
-is read from **one plan**, "Testim Automation BACKLOG" (id 3721): each run is a
+A fourth scope, **🎯 Martech**, shows the Playwright automation backlog of the
+MarTech Connect project. It lives on **another TestRail instance** (aswatson.testrail.io) and
+is read from **one plan**, "Playwright Automation BACKLOG" (id 3850): each run is a
 Business Unit's country, each test a case to automate there, and its status says how
 far it has got. There are no labels or fields behind it. The Backlog table lists the
-BUs with their tests, how many are merged (TestRail's *Passed*), the backlog (every
-other status except N/A) and one column per status that occurs; a click on a BU opens
-its runs, statuses and the tests themselves, with an Excel export.
+BUs with their tests, how many are merged (TestRail's *Passed*), the backlog and one
+column per status that occurs; a click on a BU opens its runs, statuses and the tests
+themselves, with an Excel export. As the plan's description says, *Blocked* and *On
+hold* are not part of the backlog: in scope = total − Blocked − On hold − N/A, backlog =
+in scope − merged, progress = merged ÷ in scope.
 
 It is offered only once its API key is in the secrets, and it never touches the main
 TestRail pipeline: its own session, its own pacing, and nothing is read at start-up —
@@ -66,7 +68,7 @@ MARTECH_TESTRAIL_API_KEY = "..."        # generated on aswatson.testrail.io (My 
 # Optional - the defaults are shown:
 # MARTECH_TESTRAIL_USER = "..."         # falls back to TESTRAIL_USER (same person)
 # MARTECH_TESTRAIL_URL  = "https://aswatson.testrail.io"
-# MARTECH_PLAN_ID       = 3721
+# MARTECH_PLAN_ID       = 3850
 ```
 
 `TESTRAIL_API_KEY_MARTECH`, `TESTRAIL_USER_MARTECH` and `TESTRAIL_URL_MARTECH` are read

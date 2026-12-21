@@ -1,4 +1,4 @@
-"""Martech in the dashboard: the backlog of the Testim automation plan.
+"""Martech in the dashboard: the backlog of the Playwright automation plan.
 
 The table lists the Business Units with what the plan says about their tests;
 a click on one opens its window (`bu_popup`), which breaks it down by run and by
@@ -25,10 +25,12 @@ from .styles import COLORS, section_title, stat_card
 
 logger = logging.getLogger(__name__)
 
-# What the plan's own description says four of the statuses mean.
-_LEGEND = ("**Passed** = merged · **Accepted fail** = PR raised · "
+# What the plan's own description says the statuses mean.
+_LEGEND = ("**Passed** = merged · **Retest** = approved, ready to automate · "
+           "**Accepted fail** = PR raised · **Reviewed** = fixed by MQA, to be approved · "
            "**Failed** = query raised to MQA · **N/A** = not applicable. "
-           "Any other status is shown under the name TestRail gives it.")
+           "**Blocked** (no access) and **On hold** "
+           "(Marionnaud) are not part of the backlog.")
 
 
 def _load():
@@ -56,7 +58,7 @@ def _link(url: str, text: str) -> str:
 
 
 def _progress_cell(figures: dict[str, int], pct: float) -> str:
-    if not figures["Total"] - figures["Not Applicable"]:
+    if not figures["In Scope"]:
         return (f'<td class="l"><span class="cov-val" '
                 f'style="color:{COLORS["muted"]}">—</span></td>')
     # Brand blue, never the RAG colours: the 80% target is a coverage target and
@@ -65,7 +67,10 @@ def _progress_cell(figures: dict[str, int], pct: float) -> str:
             f'<div class="cov-fill" style="width:{min(pct, 100):.0f}%;'
             f'background:{COLORS["brand"]}"></div></div>'
             f'<span class="cov-val" style="color:{COLORS["ink"]}">{pct:.1f}%</span>'
-            '</div></td>')
+            # The base, always: Marionnaud's 2 merged of 2 in scope is 100% with
+            # 363 tests on hold, and a bare 100% would say it is finished.
+            f'</div><span class="cov-ex">{figures["Merged"]:,} of '
+            f'{figures["In Scope"]:,} in scope</span></td>')
 
 
 def _num(row: pd.Series, col: str, strong: bool = False) -> str:
@@ -73,21 +78,22 @@ def _num(row: pd.Series, col: str, strong: bool = False) -> str:
 
 
 def _table_html(summary: pd.DataFrame, selected_bu: str, clickable: bool) -> str:
-    fixed = {"BU", "Runs", "Total", "Merged", "Backlog", "Not Applicable", "Progress %"}
+    fixed = {"BU", "Runs", "Total", "In Scope", "Merged", "Backlog", "Not Applicable",
+             "Progress %"}
     status_cols = [c for c in summary.columns if c not in fixed]
     head = (
         '<thead><tr><th class="l">Business Unit</th><th>Total</th>'
         '<th>Merged<span class="th-sub">Passed</span></th>'
-        '<th>Backlog<span class="th-sub">not merged, not N/A</span></th>'
+        '<th>Backlog<span class="th-sub">in scope, not merged</span></th>'
         + "".join(f"<th>{html.escape(c)}</th>" for c in status_cols)
         + '<th>Not Applicable</th>'
-        '<th class="l">Progress<span class="th-sub">merged of what is left</span></th>'
+        '<th class="l">Progress<span class="th-sub">merged of in scope</span></th>'
         '</tr></thead>')
     rows = []
     for _, r in summary.iterrows():
         bu = str(r["BU"])
         n_runs = int(r["Runs"])
-        figures = {k: int(r[k]) for k in ("Total", "Merged", "Backlog", "Not Applicable")}
+        figures = {k: int(r[k]) for k in ("In Scope", "Merged")}
 
         sel_cls = " class='sel'" if selected_bu and bu == selected_bu else ""
         runs_note = f"{n_runs} run" if n_runs == 1 else f"{n_runs} runs"
@@ -112,7 +118,7 @@ def render(*, picked: str | None = None) -> None:
     data, statuses, runs = loaded
     summary = martech.summary(runs, statuses, order=global_filter.bus_for_scope(scope))
 
-    total = int(summary["Total"].sum())
+    total, scoped = int(summary["Total"].sum()), int(summary["In Scope"].sum())
     c_title, c_meta = st.columns([3, 4], vertical_alignment="center")
     with c_title, st.container(gap="xxsmall"):
         section_title("All Business Units", top=0)
@@ -122,7 +128,7 @@ def render(*, picked: str | None = None) -> None:
                               horizontal_alignment="right", gap="small"):
         st.markdown(
             f'<span style="font-size:12px;color:{COLORS["muted"]};white-space:nowrap">'
-            f'{total:,} tests in {len(runs)} runs · read '
+            f'{scoped:,} in scope of {total:,} tests in {len(runs)} runs · read '
             f'{freshness.relative_time(data["read_at"])}</span>',
             unsafe_allow_html=True)
         st.download_button(
@@ -165,18 +171,22 @@ def render_bu(bu: str) -> None:
         return
     f = martech.bu_figures(runs, statuses, bu)
 
-    for col, name in zip(st.columns(4), ("Total", "Merged", "Backlog", "Not Applicable")):
+    tiles = ("Total", "Merged", "Backlog", "Blocked / On hold", "Not Applicable")
+    for col, name in zip(st.columns(len(tiles)), tiles):
         stat_card(col, name, f[name])
-    st.caption(
-        f"Progress {martech.progress(f):.1f}% — merged of the tests not marked N/A. "
-        "Merged is TestRail's Passed; Backlog is every other status except N/A.")
+    if f["In Scope"]:
+        st.caption(
+            f"Progress {martech.progress(f):.1f}%: {f['Merged']:,} merged of "
+            f"{f['In Scope']:,} in scope. Blocked, on hold and N/A tests are not in scope.")
+    else:
+        st.caption("No test in scope: all are blocked, on hold or N/A.")
 
     open_ids = martech.open_statuses(mine, statuses)
     if open_ids:
         section_title("Backlog by status", top=10)
-        for chunk_start in range(0, len(open_ids), 4):
-            ids = open_ids[chunk_start:chunk_start + 4]
-            for col, sid in zip(st.columns(4), ids):
+        for chunk_start in range(0, len(open_ids), 5):
+            ids = open_ids[chunk_start:chunk_start + 5]
+            for col, sid in zip(st.columns(5), ids):
                 stat_card(col, martech.label(statuses, sid),
                           sum(r.counts.get(sid, 0) for r in mine))
 

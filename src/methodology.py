@@ -32,16 +32,17 @@ same as anywhere else; the window only gathers what is specific to one BU in one
 place. The Detail tab inside it has its own run picker, which starts on the run
 the table was showing.
 
-**Martech** — a separate scope with no TestRail baseline: the Testim automation
-backlog of the MarTech Connect project, read from ONE plan ("Testim Automation
-BACKLOG") on another TestRail instance. Each run is a BU's country and each test a
+**Martech** — a separate scope with no TestRail baseline: the Playwright
+automation backlog of the MarTech Connect project, read from ONE plan ("Playwright
+Automation BACKLOG") on another TestRail instance. Each run is a BU's country and each test a
 case to automate there, so a row here is a test (case × country), with no device.
-*Merged* is TestRail's **Passed**; *Backlog* is every test that is neither merged
-nor **N/A**; every other status is shown under the name TestRail gives it. The
-plan itself gives four statuses a meaning: Passed = merged, Accepted fail = PR
-raised, Failed = query raised to MQA, N/A = not applicable. *Progress* is merged ÷
-(total − N/A): the share of a backlog, **not a coverage**, so it is never compared
-with the 80% target. Martech is not in the Overview.
+The plan itself says what its statuses mean: Passed = merged, Retest = approved and
+ready to automate, Accepted fail = PR raised, Reviewed = fixed by MQA and to be
+approved, Failed = query raised to MQA, N/A = not applicable; **Blocked** (no access)
+and **On hold** (Marionnaud) are not part of the backlog. *In scope* is the total
+minus Blocked, On hold and N/A; *Merged* is **Passed**; *Backlog* is the rest of what
+is in scope. *Progress* is merged ÷ in scope: the share of a backlog, **not a
+coverage**, so it is never compared with the 80% target. Martech is not in the Overview.
 
 **Next Gen (beta)** — the Next Gen project read from BrowserStack, where it moved on
 30 November 2026. A test section: its counting rule is not agreed yet, so its figures
