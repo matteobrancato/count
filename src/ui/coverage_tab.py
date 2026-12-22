@@ -898,16 +898,17 @@ def _view_controls(scope: str, bu_choice: str) -> tuple[str, int]:
 
 
 def _nextgen_coverage(bu: str) -> None:
-    """Next Gen's coverage by area: BrowserStack's folders where the others have
-    TestRail's sections, over the very rows the Backlog counts."""
+    """Next Gen's coverage by area, of a Business Unit or of a service: the service
+    first, then BrowserStack's folders where the others have TestRail's sections, over
+    the very rows the Backlog counts."""
     try:
         with st.spinner("Reading the folders from BrowserStack…"):
-            rows, cases = nextgen_bs.rows_by_bu().get(bu), nextgen_bs.area_frame(bu)
+            rows, cases = nextgen_bs.rows_of(bu), nextgen_bs.area_frame(bu)
     except nextgen_bs.BrowserStackError as exc:
         logger.warning("Next Gen's folders could not be read: %s", exc)
         st.error(f"BrowserStack's folders could not be read: {exc}")
         return
-    if rows is None or rows.empty:
+    if rows.empty:
         st.info(f"No regression case of **{bu}** in Next Gen.")
         return
     _view, depth_offset = _view_controls("next_gen", bu)

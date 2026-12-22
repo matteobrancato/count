@@ -81,7 +81,9 @@ def _seed_from_url() -> None:
             scope = None
         bu = params.get("bu")
         target = scope or current()[0]
-        if bu and bu in bus_for_scope(target):
+        known = bus_for_scope(target) + (
+            list(nextgen_bs.SERVICE_NAMES) if target == "next_gen" else [])
+        if bu and bu in known:
             st.session_state[f"global_bu_{target}"] = bu
     except Exception:                                                   # noqa: BLE001
         pass                      # a malformed URL must never block the app
@@ -149,9 +151,10 @@ def current() -> tuple[str, str]:
                          scopes[0] if scopes else "website")
     bus = bus_for_scope(scope)
     bu = st.session_state.get(f"global_bu_{scope}")
-    if scope == "martech":
-        # The BUs are the plan's: a run this module does not know is a row of
-        # its own, so no fixed list can say what is valid.
+    if scope == "martech" or (scope == "next_gen" and nextgen_bs.is_service(str(bu or ""))):
+        # The BUs are the plan's, and Next Gen's services its folders: a run or a
+        # folder this module does not know is a row of its own, so no fixed list can
+        # say what is valid.
         return scope, str(bu or "")
     if bu not in bus:
         bu = bus[0] if bus else ""

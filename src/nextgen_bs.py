@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Iterable, Mapping
@@ -417,6 +418,53 @@ def folder_paths() -> dict[int, str]:
     return {fid: path(fid) for fid in folders}
 
 
+# ── the services ──────────────────────────────────────────────────────────────
+# BrowserStack has no "service" field: the folder a case is in says it.  The names are
+# those of the automation plan (Confluence, "NEXTGEN TEST Automation: Useful
+# Information…", page 5610668174), the first pattern that matches the folder's path.
+# "Store Locator" is the plan's Store Service, and its folder "Redesign - MVP2" the
+# plan's Redesign: same tasks, same two Business Units.
+_SERVICES: tuple[tuple[str, str], ...] = (
+    (r"store locator.*backoffice", "Unified Backoffice"),
+    (r"store locator.*redesign", "Store Service Redesign"),
+    (r"store locator.*mvp ?2", "Store Service MVP2"),
+    (r"store locator", "Store Service MVP1"),
+    (r"shopping list", "Shopping List"),
+    (r"waiting room", "Waiting Room"),
+    (r"form builder", "Form Builder"),
+    (r"forms?[- ]management", "Form Management"),
+    (r"address ?lookup", "Address Lookup"),
+    (r"nextgen importer", "Importer"),
+    (r"\bciam\b", "CIAM"),
+)
+SERVICE_NAMES = tuple(name for _pattern, name in _SERVICES)
+NO_SERVICE = "No folder"
+# Folders that hold services without being one.
+_CONTAINER_RE = re.compile(r"\bbaseline$|^nextgenification$", re.IGNORECASE)
+
+
+def service_of(path: str) -> str:
+    """The service a folder belongs to.  One the plan does not name keeps its folder's
+    name: a new service is a new row, never a case lost or filed under another."""
+    for pattern, name in _SERVICES:
+        if re.search(pattern, path, re.IGNORECASE):
+            return name
+    return next((p for p in path.split(" > ") if p and not _CONTAINER_RE.search(p)), NO_SERVICE)
+
+
+def _areas(paths: Mapping[int, str]) -> dict[int, str]:
+    """{folder id: "Store Service MVP1 > NextGen Store Locator API tests > Error
+    handling"}: the service first, then what tells its folders apart — the folders
+    they all share would only repeat its name."""
+    parts = {fid: path.split(" > ") for fid, path in paths.items()}
+    by_service: dict[str, list[int]] = {}
+    for fid, path in paths.items():
+        by_service.setdefault(service_of(path), []).append(fid)
+    return {fid: " > ".join([service, *parts[fid][len(os.path.commonprefix(
+                [parts[f] for f in fids])):]])
+            for service, fids in by_service.items() for fid in fids}
+
+
 # ── the figures ───────────────────────────────────────────────────────────────
 _AUTO = {v.lower() for v in AUTOMATED_VALUES}
 # The Backlog's own categories, by BrowserStack's status.
@@ -505,40 +553,78 @@ def rows_by_bu() -> dict[str, pd.DataFrame]:
             for bu, own in rows.groupby("bu", sort=False)}
 
 
-def evidence(bu: str) -> pd.DataFrame:
-    """Every row of *bu* with the BrowserStack fields it was decided by: what the
-    window's tiles download."""
-    rows = rows_by_bu().get(bu)
-    if rows is None or rows.empty:
+@computed_cache(ttl=DAY_TTL, show_spinner=False)
+def rows_by_service() -> dict[str, pd.DataFrame]:
+    """{service: its classified rows, with the Business Unit of each}, the largest
+    first.  The very rows of `rows_by_bu`, cut the other way: the two tables add up to
+    the same total.  Raises when the folders cannot be read."""
+    cases, _read_at = load()
+    rows, paths = baseline_rows(cases), folder_paths()
+    service = {c.ident: service_of(paths.get(c.folder_id, "")) for c in cases}
+    groups = rows.groupby(rows["case_id"].map(service), sort=True)
+    return {str(name): own.reset_index(drop=True) for name, own in
+            sorted(groups, key=lambda g: -len(g[1]))}
+
+
+def is_service(name: str) -> bool:
+    """Whether *name* — what the reader clicked — is a service and not a Business
+    Unit.  No read: a Business Unit is one of a list, everything else is a folder."""
+    return bool(name) and name not in KNOWN_BUS
+
+
+def rows_of(name: str) -> pd.DataFrame:
+    """The classified rows of a Business Unit or of a service."""
+    found = (rows_by_service() if is_service(name) else rows_by_bu()).get(name)
+    return pd.DataFrame(columns=ROW_COLUMNS) if found is None else found
+
+
+def _paths_or_none() -> dict[int, str]:
+    """The folders where they are a detail: without them the figures still stand."""
+    try:
+        return folder_paths()
+    except BrowserStackError:
+        logger.warning("Next Gen folders could not be read; going on without them")
+        return {}
+
+
+def evidence(name: str) -> pd.DataFrame:
+    """Every row of a Business Unit, or of a service, with the BrowserStack fields it
+    was decided by: what the window's tiles download."""
+    rows = rows_of(name)
+    if rows.empty:
         return pd.DataFrame()
     by_id = {c.ident: c for c in load()[0]}
-    try:
-        paths = folder_paths()
-    except BrowserStackError:
-        logger.warning("Next Gen folders could not be read; the download goes without areas")
-        paths = {}
-    out = rows.rename(columns={"case_id": "Case ID", "country_label": "Country"})
+    paths = _paths_or_none()
+    out = rows.rename(columns={"case_id": "Case ID", "country_label": "Country",
+                               "bu": "Business Unit"})
     mine = [by_id[i] for i in out["Case ID"]]
+    bus = list(out["Business Unit"]) if "Business Unit" in out else [name] * len(out)
     return out.assign(**{
         "Title": [c.title for c in mine],
         "Automation Status": [c.status or "not set" for c in mine],
-        F_APPLIES: [", ".join(t for t in c.applies if bu_of(t) == bu) for c in mine],
-        F_COVERED: [", ".join(t for t in c.covered if bu_of(t) == bu) for c in mine],
+        F_APPLIES: [", ".join(t for t in c.applies if bu_of(t) == bu)
+                    for c, bu in zip(mine, bus, strict=True)],
+        F_COVERED: [", ".join(t for t in c.covered if bu_of(t) == bu)
+                    for c, bu in zip(mine, bus, strict=True)],
         "Type": [c.type for c in mine], "Priority": [c.priority for c in mine],
+        "Service": [service_of(paths[c.folder_id]) if c.folder_id in paths else ""
+                    for c in mine],
         "Area": [paths.get(c.folder_id, "") for c in mine],
         "BrowserStack Link": [case_url(c) for c in mine],
         "_cat": out["category"],
     }).drop(columns=["category", "device"])
 
 
-def area_frame(bu: str) -> pd.DataFrame:
-    """*bu*'s regression cases with the folder each is in, for the coverage by area."""
-    rows = rows_by_bu().get(bu)
-    wanted = set() if rows is None else set(rows["case_id"])
+def area_frame(name: str) -> pd.DataFrame:
+    """The regression cases of a Business Unit or of a service with the service and
+    the folder each is in, for the coverage by area."""
+    wanted = set(rows_of(name)["case_id"])
+    mine = [c for c in load()[0] if c.ident in wanted]
     paths = folder_paths()
+    areas = _areas({f: paths[f] for f in {c.folder_id for c in mine} if f in paths})
     return pd.DataFrame(
-        [(c.ident, paths.get(c.folder_id, ""), c.folder_id, folder_url(c.folder_id))
-         for c in load()[0] if c.ident in wanted],
+        [(c.ident, areas.get(c.folder_id, NO_SERVICE), c.folder_id, folder_url(c.folder_id))
+         for c in mine],
         columns=["case_id", "section_path", "section_id", "section_link"])
 
 
@@ -579,10 +665,24 @@ def case_url(case: Case) -> str:
     return f"{folder_url(case.folder_id) or project_url()}?q={case.ident}"
 
 
+def unplaced(rows: pd.DataFrame) -> tuple[int, int]:
+    """(rows, cases) that read Partially only because the case says Automated and names
+    no country at all.  Said on the page: a service finished everywhere, whose cases do
+    not say where, reads 0%, and the figure alone would not tell why."""
+    if rows.empty:
+        return 0, 0
+    silent = {c.ident for c in load()[0] if is_automated(c) and not c.covered}
+    found = rows["case_id"][rows["case_id"].isin(silent)]
+    return len(found), found.nunique()
+
+
 def cases_frame(cases: Iterable[Case]) -> pd.DataFrame:
     """*cases* as a table, each with a link to BrowserStack."""
+    paths = _paths_or_none()
     return pd.DataFrame(
-        [{"case": c.ident, "url": case_url(c), "title": c.title, "type": c.type,
+        [{"case": c.ident, "url": case_url(c),
+          "service": service_of(paths[c.folder_id]) if c.folder_id in paths else "",
+          "title": c.title, "type": c.type,
           "priority": c.priority, "automation status": c.status or "not set",
           "applies to": ", ".join(_countries(c)) or "no country",
           "automated in": ", ".join(t for t in c.covered if bu_of(t)) or "not stated"}

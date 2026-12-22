@@ -929,16 +929,21 @@ def _backlog_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
     return _build_summary({"website": (raw, auto, rules)}, _scoped_bus())
 
 
-def _nextgen_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
-                             dict[tuple[str, str], pd.DataFrame]]:
+def _nextgen_data(by_service: bool = False) -> tuple[
+        pd.DataFrame, dict[tuple[str, str], pd.DataFrame], dict[tuple[str, str], pd.DataFrame]]:
     """Next Gen in the shape every other loader returns, so that the table, the
     window, the pivot and the static export need no version of their own.  It is
-    cheap (a few thousand rows): only what it reads is cached."""
-    by_bu = nextgen_bs.rows_by_bu()
-    order = [b for b in global_filter.bus_for_scope("next_gen") if b in by_bu]
+    cheap (a few thousand rows): only what it reads is cached.  *by_service* gives the
+    same rows one service per row instead of one Business Unit."""
+    if by_service:
+        frames = nextgen_bs.rows_by_service()
+    else:
+        by_bu = nextgen_bs.rows_by_bu()
+        frames = {b: by_bu[b] for b in global_filter.bus_for_scope("next_gen") if b in by_bu}
     empty = pd.DataFrame(columns=_AUTO_SLIM_COLS)
-    return (pd.DataFrame([_summary_row(b, "next_gen", _stats(by_bu[b], empty)) for b in order]),
-            {(b, "next_gen"): by_bu[b] for b in order}, {})
+    return (pd.DataFrame([_summary_row(n, "next_gen", _stats(f, empty))
+                          for n, f in frames.items()]),
+            {(n, "next_gen"): f for n, f in frames.items()}, {})
 
 
 def _carries_label(raw: pd.DataFrame, label: str) -> bool:
@@ -1222,6 +1227,8 @@ def _baseline_pivot(expanded: pd.DataFrame, key_prefix: str) -> None:
     disp = expanded[["case_id", "country_label", "device", "category"]].copy()
     disp["Country"]  = disp["country_label"].map(lambda c: COUNTRY_NAMES.get(c, c))
     disp["Device"]   = disp["device"]
+    if "bu" in expanded.columns:
+        disp["Business Unit"] = expanded["bu"]
     disp["Category"] = disp["category"].map({
         "automated":      "Automated",
         "backlog":              "Backlog",
@@ -1232,19 +1239,23 @@ def _baseline_pivot(expanded: pd.DataFrame, key_prefix: str) -> None:
         "unknown":        "Unknown",
     }).fillna("Other")
 
-    # A device every row shares is not a dimension (Next Gen is all API).
-    available = ["Country"] + (["Device"] if disp["Device"].nunique() > 1 else [])
+    # A device every row shares is not a dimension (Next Gen is all API); a service's
+    # rows are of several Business Units, and that is the first thing to ask of it.
+    available = [d for d in ("Business Unit", "Country") if d in disp.columns] + (
+        ["Device"] if disp["Device"].nunique() > 1 else [])
 
     if len(available) == 1:                 # one way to cut it: nothing to pick
         row_sel, col_sel = available, []
     else:
         c1, c2 = st.columns(2)
         row_sel = c1.multiselect(
-            "Rows", available, default=["Country"], key=f"{key_prefix}_bl_rows"
+            "Rows", available, default=available[:1], key=f"{key_prefix}_bl_rows"
         )
         remaining = [d for d in available if d not in row_sel]
+        # Business Unit × Country is mostly empty: offered, not opened with.
         col_sel = c2.multiselect(
-            "Columns", remaining, default=remaining, key=f"{key_prefix}_bl_cols"
+            "Columns", remaining, key=f"{key_prefix}_bl_cols",
+            default=[d for d in remaining if d == "Device"]
         )
 
     if not row_sel:
@@ -1554,9 +1565,11 @@ def _build_tile_evidence(bu: str, scope: str, run: str) -> pd.DataFrame:
         found = nextgen_bs.evidence(bu)
         return found if found.empty else found.assign(
             Category=found["_cat"].map(_CATEGORY_LABELS))[
-                ["Case ID", "Title", "Country", "Category",
-                 *(c for c in found.columns if c not in ("Case ID", "Title", "Country"))]
-            ].sort_values(["Category", "Case ID", "Country"])
+                ["Case ID", "Title", *(c for c in ("Business Unit", "Country") if c in found),
+                 "Category", *(c for c in found.columns if c not in (
+                     "Case ID", "Title", "Business Unit", "Country"))]
+            ].sort_values(["Category", "Case ID", *(
+                c for c in ("Business Unit", "Country") if c in found)])
     _summary, expanded_by_bu, auto_by_bu = _run_data(run, scope)
     return _evidence_frame(expanded_by_bu.get((bu, scope)), scope, bu,
                            auto=auto_by_bu.get((bu, scope)),
@@ -1751,9 +1764,13 @@ def _filter_recipe(bu: str, scope: str, category: str,
 def _nextgen_recipe(bu: str, category: str, n_rows: int, n_cases: int) -> pd.DataFrame:
     """`_filter_recipe` for Next Gen: the same subset, pulled out of BrowserStack."""
     auto = ", ".join(sorted(AUTOMATED_VALUES))
-    tokens = ", ".join(t for t, b in nextgen_bs._BU_OF_TOKEN.items() if b == bu)
+    service = nextgen_bs.is_service(bu)
+    tokens = ", ".join(t for t, b in nextgen_bs._BU_OF_TOKEN.items() if service or b == bu)
+    folders = sorted({p for p in nextgen_bs._paths_or_none().values()
+                      if nextgen_bs.service_of(p) == bu}) if service else []
     rows = [
-        {"Field": "Business Unit", "Filter": bu},
+        {"Field": "Service" if service else "Business Unit", "Filter": bu},
+        *({"Field": "Folder", "Filter": p} for p in folders),
         {"Field": "Project", "Filter": f"{nextgen_bs.PROJECT}: {nextgen_bs.project_url()}"},
         {"Field": "Tags", "Filter": f"contains {_LABEL_DESKTOP} and/or {_LABEL_MOBILE}"},
         {"Field": nextgen_bs.F_DEPRECATED, "Filter": "not ticked"},
@@ -2094,7 +2111,8 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
                         saves: dict[str, automation_save.Saving | None] | None = None,
                         save_unit: str = "",
                         clickable: bool = False,
-                        total: dict | None = None) -> str:
+                        total: dict | None = None,
+                        by: str = "Business Unit") -> str:
     """Presentation-grade HTML for the All-BU summary — same data as the native
     dataframe, with an RAG coverage bar and tidy typography.  Styling lives in
     the `.bl-summary` CSS block in styles.py.
@@ -2108,6 +2126,8 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
 
     *total* adds a last row over all the BUs (Next Gen: one project, whose coverage
     is quoted as one figure).  It opens nothing.
+
+    *by* heads the first column: what a row is.
 
     *backlog_health* draws the health percentage under the Backlog number.  Off
     for Production Sanity: the 3% threshold was agreed for the regression
@@ -2170,7 +2190,7 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
 
     head = (
         '<thead><tr>'
-        '<th class="l">Business Unit</th>'
+        f'<th class="l">{html.escape(by)}</th>'
         + ('<th class="l">Scope</th>' if show_scope else '')
         + "".join(_head_cell(k, v) for k, v in items)
         + (f'<th>Automation save<span class="th-sub">'
@@ -2263,6 +2283,10 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
             # every BU): no coverage to speak of, so no red 0.0% bar either.
             cov_cell = (f'<td class="l"><span class="cov-val" '
                         f'style="color:{COLORS["muted"]}">—</span></td>')
+        elif int(r.get("Not Applicable", 0)) == int(r["Total"]):
+            # Next Gen's Importer: nothing in it can be automated, so a red 0.0%
+            # would report as missing what nobody can do.
+            cov_cell = '<td class="l"><span class="sub">Nothing to automate</span></td>'
         save_td = ""
         if saves is not None:
             sv = saves.get(str(r["BU"]))
@@ -2287,11 +2311,12 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
             f'<table>{head}<tbody>{"".join(body_rows)}</tbody></table></div>')
 
 
-def _total_row(expanded_by_bu: dict[tuple[str, str], pd.DataFrame], scope: str) -> dict:
-    """The scope as one: every BU's rows through the same `_stats`, never a sum of
+def _total_row(expanded_by_bu: dict[tuple[str, str], pd.DataFrame], scope: str,
+               label: str = "All Business Units") -> dict:
+    """The scope as one: every row through the same `_stats`, never a sum of
     percentages."""
     frames = [e for (_bu, sc), e in expanded_by_bu.items() if sc == scope]
-    return _summary_row("All Business Units", scope, _stats(
+    return _summary_row(label, scope, _stats(
         pd.concat(frames, ignore_index=True), pd.DataFrame(columns=_AUTO_SLIM_COLS)))
 
 
@@ -2321,7 +2346,34 @@ def _run_picker(scope: str, popup: bool = False) -> str:
     return run
 
 
-def _load_run(run: str, scope: str):
+BY_BU, BY_SERVICE = "Business Unit", "Service"
+
+
+def _row_picker(scope: str) -> str:
+    """What a row of the table is.  Next Gen is a set of services as much as a set of
+    Business Units, and the plan is written by service: one table, cut either way."""
+    if scope != "next_gen":
+        return BY_BU
+    key = "bl_rows_next_gen"
+    if key not in st.session_state:          # a link to a service opens on the services
+        st.session_state[key] = (BY_SERVICE if nextgen_bs.is_service(
+            global_filter.opened(scope)) else BY_BU)
+    return choice.pick("One row per", [BY_BU, BY_SERVICE], key=key,
+                       format_func=lambda v: f"By {v}")
+
+
+def _unplaced_note(expanded_by_bu: dict[tuple[str, str], pd.DataFrame]) -> str:
+    """What the coverage of Next Gen leaves out for want of a country, or ""."""
+    n_rows, n_cases = nextgen_bs.unplaced(pd.concat(expanded_by_bu.values(), ignore_index=True))
+    if not n_rows:
+        return ""
+    return (f"{n_rows:,} of the Partially rows are {n_cases:,} "
+            f"{'case' if n_cases == 1 else 'cases'} whose status is Automated but whose "
+            f"`{nextgen_bs.F_COVERED}` is empty in BrowserStack: they do not say in which "
+            f"country, so they do not count as Automated.")
+
+
+def _load_run(run: str, scope: str, by: str = BY_BU):
     """(summary, expanded_by_bu, auto_by_bu) for the run, or None after saying
     why there is nothing to show."""
     spinner = ("📱 Computing Mobile App backlog — first load can take ~30-60s, "
@@ -2330,7 +2382,8 @@ def _load_run(run: str, scope: str):
                else f"Computing {run}…")
     try:
         with st.spinner(spinner):
-            summary, expanded_by_bu, auto_by_bu = _run_data(run, scope)
+            summary, expanded_by_bu, auto_by_bu = (
+                _nextgen_data(by_service=True) if by == BY_SERVICE else _run_data(run, scope))
             if scope == "next_gen":
                 freshness.note_read(scope, nextgen_bs.load()[1])
     except nextgen_bs.BrowserStackError as exc:
@@ -2355,11 +2408,12 @@ def _load_run(run: str, scope: str):
     return summary, expanded_by_bu, auto_by_bu
 
 
-def _table_file_name(scope: str, run: str) -> str:
+def _table_file_name(scope: str, run: str, by: str = BY_BU) -> str:
     """"automation_baseline_website_smoke_2026-12-21.csv": the run and the day of
     the data.  Every run used to download under one name, so a Production Sanity
     table and the regression's were told apart only by opening them."""
     slug = re.sub(r"[^a-z0-9]+", "_", run.lower()).strip("_")
+    slug += "_by_service" if by == BY_SERVICE else ""
     return (f"automation_baseline_{scope}_{slug}_"
             f"{freshness.business_day(freshness.stamp()):%Y-%m-%d}.csv")
 
@@ -2402,7 +2456,8 @@ def render() -> None:
         martech_tab.render(picked=picked)
         return
     run = _run_picker(scope)
-    loaded = _load_run(run, scope)
+    by = _row_picker(scope)
+    loaded = _load_run(run, scope, by)
     if loaded is None:
         return
     summary, expanded_by_bu, _auto = loaded
@@ -2440,8 +2495,11 @@ def render() -> None:
                         else (None, ""))
     if saves is not None and not any(saves.values()):
         saves, save_unit = None, ""
-    total = _total_row(expanded_by_bu, scope) if scope == "next_gen" else None
+    everything = "All Services" if by == BY_SERVICE else "All Business Units"
+    total = _total_row(expanded_by_bu, scope, everything) if scope == "next_gen" else None
     export = pd.concat([display, pd.DataFrame([total])[display.columns]]) if total else display
+    if by == BY_SERVICE:
+        export = export.rename(columns={"BU": by})
     if saves is not None:
         suffix = f" ({save_unit})" if save_unit else ""
         per_row = [saves.get(str(b)) for b in display["BU"]]
@@ -2466,8 +2524,8 @@ def render() -> None:
         # inline-block <span>, not a block <div> — same reason as the legend
         # below: a block element collapses against Streamlit's -1rem markdown
         # margin and lands 8px below the legend it should be level with.
-        section_title("All Business Units", top=0)
-        st.caption("Click a Business Unit to open its detail and coverage by area.")
+        section_title(everything, top=0)
+        st.caption(f"Click a {by} to open its detail and coverage by area.")
     # Native horizontal flex row: legend and CSV share one optically centred
     # line, right-aligned against the table's right edge.
     with c_meta, st.container(
@@ -2481,15 +2539,17 @@ def render() -> None:
         st.download_button(
             "⬇ CSV",
             export.to_csv(index=False).encode("utf-8"),
-            file_name=_table_file_name(scope, run),
+            file_name=_table_file_name(scope, run, by),
             mime="text/csv",
             help="Download the table above as a CSV.",
         )
     st.markdown(_summary_table_html(
         display, num_cols,
         selected_bu=global_filter.opened(scope),
-        saves=saves, save_unit=save_unit, clickable=True, total=total),
+        saves=saves, save_unit=save_unit, clickable=True, total=total, by=by),
         unsafe_allow_html=True)
+    if scope == "next_gen" and (note := _unplaced_note(expanded_by_bu)):
+        st.caption(note + "  Data quality lists them.")
     if picked:
         _open_bu(scope, picked, run)
     if run == RUN_EXT:
@@ -2615,7 +2675,8 @@ def render_detail(*, popup: bool = False) -> None:
     (`_run_picker`)."""
     scope, bu = global_filter.current()
     run = _run_picker(scope, popup=popup)
-    loaded = _load_run(run, scope)
+    loaded = _load_run(run, scope, BY_SERVICE if scope == "next_gen"
+                       and nextgen_bs.is_service(bu) else BY_BU)
     if loaded is None:
         return
     _summary, expanded_by_bu, auto_by_bu = loaded
@@ -2625,3 +2686,5 @@ def render_detail(*, popup: bool = False) -> None:
                 if run == RUN_EXT else f"No {run} rows for **{bu}** in this scope.")
         return
     _detail_view(bu, scope, expanded_by_bu, auto_by_bu, run=run)
+    if scope == "next_gen" and (note := _unplaced_note({(bu, scope): exp})):
+        st.caption(note)

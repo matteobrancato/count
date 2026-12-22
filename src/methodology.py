@@ -87,8 +87,11 @@ counted by the Website's rule: one row per case and country it applies to
 case automated in some of its countries is Partially Automated in the others; one that
 is Automated with no country stated is Partially Automated everywhere, and is listed in
 Data quality. ICI's Luxembourg counts at every priority here. BrowserStack has no
-device, framework or Production Sanity for these cases, so neither has this page; the
-areas are its folders. (Until 22 December 2026 a "Microservices" scope read the same
+device, framework or Production Sanity for these cases, so neither has this page. **By
+Service** cuts the same rows by service instead of by Business Unit, so both tables have
+one total: the service is read from the folder the case is in, under the name it has in
+the automation plan on Confluence; a folder the plan does not name keeps its own.
+(Until 22 December 2026 a "Microservices" scope read the same
 project from TestRail and counted only the countries already automated: its 95% and
 this figure do not measure the same thing.)
 

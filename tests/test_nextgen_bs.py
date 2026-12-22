@@ -77,7 +77,7 @@ def api(monkeypatch):
                                                      "BROWSERSTACK_ACCESS_KEY": "s3cr3t"})
     monkeypatch.setattr(ng.requests, "get", get)
     monkeypatch.setattr(ng.time, "sleep", lambda _s: None)
-    caches = (ng._fetch_raw, ng._fetch_folders, ng.rows_by_bu)
+    caches = (ng._fetch_raw, ng._fetch_folders, ng.rows_by_bu, ng.rows_by_service)
     for cache in caches:
         cache.clear()
     yield types.SimpleNamespace(asked=asked, answers=answers)
@@ -93,10 +93,11 @@ def project(monkeypatch):
         monkeypatch.setattr(ng, "folder_paths", lambda: paths or {7: "Baseline > Stock"})
         monkeypatch.setattr(ng, "configured", lambda: True)
         ng.rows_by_bu.clear()
+        ng.rows_by_service.clear()
         bl._build_tile_evidence.clear()
         data_quality._scan.clear()
     yield install
-    for cache in (ng.rows_by_bu, bl._build_tile_evidence, data_quality._scan):
+    for cache in (ng.rows_by_bu, ng.rows_by_service, bl._build_tile_evidence, data_quality._scan):
         cache.clear()
 
 
@@ -406,7 +407,7 @@ class TestItGoesThroughTheBacklogs:
         monkeypatch.setattr(bl, "st", types.SimpleNamespace(
             dataframe=lambda pv, **k: seen.append(pv), error=pytest.fail))
         monkeypatch.setattr(bl, "section_title", lambda *a, **k: None)
-        rows = ng.baseline_rows(self.CASES)
+        rows = ng.baseline_rows(self.CASES).drop(columns="bu")          # as a BU's window has it
         bl._baseline_pivot(rows, "k")
         assert "Total" in seen[0].index and "Automated" in seen[0].columns
 
@@ -419,7 +420,7 @@ class TestItGoesThroughTheBacklogs:
         auto = expanded[expanded["category"] == "automated"]
         table, chain = coverage_tab._coverage_table(cases, auto, set(auto["case_id"]),
                                                     expanded=expanded)
-        assert chain == ["[eLab] Baseline"]
+        assert chain == []                                # the service is the first level
         got = table.set_index("section")
         assert got["total"].to_dict() == {"Stock": 1, "Forms": 1}
         assert got["coverage_pct"].to_dict() == {"Stock": 100.0, "Forms": 0.0}
@@ -432,6 +433,115 @@ class TestItGoesThroughTheBacklogs:
         stats = dict(zip(se.FIELDS, entry["total"]))
         assert (stats["total"], stats["automated"]) == (6, 2)
         assert [r["bu"] for r in entry["rows"]] == ["Kruidvat", "Superdrug", "Watsons Turkey"]
+
+
+# ── by service ───────────────────────────────────────────────────────────────
+ROOT = "[eLab] Baseline > "
+LOCATOR = ROOT + "NextGen Store Locator "
+
+
+class TestServices:
+    """BrowserStack has no service field: the folder says it, in the plan's names."""
+    PATHS = {1: LOCATOR + "API tests", 2: LOCATOR + "API tests > Nextgen Store Locator MVP2",
+             3: ROOT + "NextGen Akamai Waiting room > API tests", 4: ROOT + "NextGen Importer"}
+
+    def _cases(self):
+        def at(folder, ident, **kw):
+            return ng.parse({**_raw(ident, **kw), "folder_id": folder})
+        return [at(1, "C1", applies=["WTR", "LV"], covered=["WTR"]),
+                at(1, "C2", applies=["WTR"], status="Blocked"),
+                at(2, "C3", applies=["WTR", "SD"], covered=[]),
+                at(3, "C4", applies=["SD", "SV"], covered=["SD", "SV"]),
+                at(4, "C5", applies=["WTR"], status="Automation not applicable")]
+
+    @pytest.mark.parametrize("path, service", [
+        (LOCATOR + "API tests", "Store Service MVP1"),
+        (LOCATOR + "API tests > NextGen Store Locator Error handling", "Store Service MVP1"),
+        (LOCATOR + "API tests > Nextgen Store Locator MVP2", "Store Service MVP2"),
+        (LOCATOR + "Storefront tests > Nextgen Store Locator MVP2 (PolyglotPersistence)",
+         "Store Service MVP2"),
+        (LOCATOR + "Storefront tests > [NextGen] Store Locator Redesign - MVP2",
+         "Store Service Redesign"),
+        (LOCATOR + "Storefront tests > NextGen Store Locator Unified Backoffice",
+         "Unified Backoffice"),
+        (ROOT + "Forms-management > NextGen Form Management", "Form Management"),
+        (ROOT + "Forms-management > Form builder UI", "Form Builder"),
+        (ROOT + "NextGenification > addressLookup", "Address Lookup"),
+        (ROOT + "NextGenification > CapAddress suggestion service on AKS",
+         "CapAddress suggestion service on AKS"),
+        (ROOT + "Product Information Management > Stores Management",
+         "Product Information Management"),
+        (ROOT + "Something New > API", "Something New"),
+        ("[eLab] Baseline", ng.NO_SERVICE), ("", ng.NO_SERVICE)])
+    def test_the_folder_says_the_service(self, path, service):
+        assert ng.service_of(path) == service
+
+    def test_the_two_tables_are_the_same_rows(self, project):
+        project(self._cases(), self.PATHS)
+        by_bu, by_service = bl._nextgen_data(), bl._nextgen_data(by_service=True)
+        for col in ("Total", "Automated", "Partially Automated", "Backlog", "Not Applicable"):
+            assert by_bu[0][col].sum() == by_service[0][col].sum(), col
+        got = by_service[0].set_index("BU")
+        assert got["Total"].to_dict() == {"Store Service MVP1": 3, "Store Service MVP2": 2,
+                                          "Waiting Room": 2, "Importer": 1}
+        assert got["Automated"].to_dict() == {"Store Service MVP1": 1, "Store Service MVP2": 0,
+                                              "Waiting Room": 2, "Importer": 0}
+
+    def test_a_case_in_an_unknown_folder_is_still_counted(self, project):
+        project([_case("C1", applies=["WTR"])], {99: "elsewhere"})
+        assert list(ng.rows_by_service()) == [ng.NO_SERVICE]
+
+    def test_a_service_downloads_its_rows_with_their_business_unit(self, project):
+        project(self._cases(), self.PATHS)
+        ev = bl._tile_evidence("Waiting Room", "next_gen")
+        assert ev["Business Unit"].tolist() == ["Savers", "Superdrug"]
+        assert ev[ng.F_COVERED].tolist() == ["SV", "SD"]                # each row its own
+        recipe = bl._nextgen_recipe("Waiting Room", "automated", 2, 1)
+        assert dict(zip(recipe["Field"], recipe["Filter"]))["Folder"] == self.PATHS[3]
+
+    def test_the_areas_start_from_the_service(self, project):
+        project(self._cases(), self.PATHS)
+        areas = dict(zip(ng.area_frame("Watsons Turkey")["case_id"],
+                         ng.area_frame("Watsons Turkey")["section_path"]))
+        assert areas == {"C1": "Store Service MVP1", "C2": "Store Service MVP1",
+                         "C3": "Store Service MVP2", "C5": "Importer"}
+
+    def test_automated_without_a_country_is_said(self, project):
+        """A service finished everywhere reads 0% when its cases do not say where:
+        the page has to say why (Waiting Room and Store Service MVP2, 2026-12-22)."""
+        project(self._cases(), self.PATHS)
+        frames = bl._nextgen_data(by_service=True)[1]
+        assert ng.unplaced(frames[("Store Service MVP2", "next_gen")]) == (2, 1)
+        assert "2 of the Partially rows are 1 case whose" in bl._unplaced_note(frames)
+        assert bl._unplaced_note({1: frames[("Waiting Room", "next_gen")]}) == ""
+
+    def test_nothing_to_automate_is_not_a_red_zero(self, project):
+        project(self._cases(), self.PATHS)
+        table = bl._summary_table_html(bl._nextgen_data(by_service=True)[0],
+                                       ["Total", "Automated", "Not Applicable"], by="Service")
+        row = table[table.index("Importer"):]
+        assert "Nothing to automate" in row and "0.0%" not in row
+        assert '<th class="l">Service</th>' in table
+
+    def test_a_link_to_a_service_opens_the_services(self, monkeypatch):
+        monkeypatch.setattr(gf.nextgen_bs, "configured", lambda: True)
+        st.session_state.clear()
+        monkeypatch.setattr(gf.st, "query_params", {"scope": "next_gen", "bu": "Shopping List"})
+        gf._seed_from_url()
+        assert gf.current() == ("next_gen", "Shopping List")
+        monkeypatch.setattr(bl.choice, "pick", lambda _l, _o, key, **k: st.session_state[key])
+        assert bl._row_picker("next_gen") == bl.BY_SERVICE
+        assert bl._row_picker("website") == bl.BY_BU
+        st.session_state.clear()
+
+    def test_the_static_export_has_both_tables(self, project):
+        from src import static_export as se
+        project(self._cases(), self.PATHS)
+        bus, services = (se._run_entry(bl.RUN_BIG, "next_gen", by)
+                         for by in (bl.BY_BU, bl.BY_SERVICE))
+        assert bus["total"] == services["total"]
+        room = next(r for r in services["rows"] if r["bu"] == "Waiting Room")
+        assert [c[0] for c in room["countries"]] == ["Savers", "Superdrug"]
 
 
 # ── the section ──────────────────────────────────────────────────────────────
@@ -508,7 +618,7 @@ class TestPage:
         drawn = " ".join(m.value for m in at.markdown)
         assert "Watsons Turkey" in drawn and "Drogas" in drawn and "All Business Units" in drawn
         assert "class='panel'" in drawn                         # Drogas' window
-        assert not at.radio                                     # one run: nothing to pick
+        assert [r.options for r in at.radio] == [["By Business Unit", "By Service"]]
 
     def test_a_failure_shows_an_error_and_no_figure(self):
         at = _draw(fails="HTTP 500")

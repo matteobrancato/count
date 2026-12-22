@@ -103,14 +103,14 @@ select{min-width:170px;padding:6px 8px;border:1px solid var(--border-2);border-r
   <nav class="bar" id="scopes" aria-label="Scope"></nav>
   <nav class="bar" id="runs" aria-label="Run"></nav>
   <section class="tiles" id="kpis"></section>
-  <h2>All Business Units</h2>
+  <h2 id="all"></h2>
   <div class="box" id="table"></div>
   <section class="card" id="detail">
     <div class="head">
       <h2 id="bu-title"></h2>
       <div class="controls">
-        <label>Business Unit<select id="sel-bu"></select></label>
-        <label>Country<select id="sel-country"></select></label>
+        <label><span id="lab-row"></span><select id="sel-bu"></select></label>
+        <label><span id="lab-cut"></span><select id="sel-country"></select></label>
         <label>Device<select id="sel-device"></select></label>
       </div>
     </div>
@@ -176,7 +176,7 @@ const DATA = /*__DATA__*/null;
   function drawTiles() {
     var t = run().total, cov = v(t, "cov_total"), ex = v(t, "cov_ex_partial");
     $("kpis").innerHTML =
-      tile("Total baseline", num(v(t, "total")), "across " + run().bus + (run().bus === 1 ? " Business Unit" : " Business Units")) +
+      tile("Total baseline", num(v(t, "total")), "across " + run().bus + " " + run().by + (run().bus === 1 ? "" : "s")) +
       tile("Automated", num(v(t, "automated")), "") +
       tile("Coverage", pct(cov), ex !== cov ? "excl. Partially " + pct(ex) : "");
   }
@@ -194,9 +194,10 @@ const DATA = /*__DATA__*/null;
 
   function drawTable() {
     var rows = run().rows, cols = columns(rows);
+    $("all").textContent = "All " + run().by + "s";
     var leadsEx = rows.some(function (r) { return v(r.stats, "cov_ex_partial") !== v(r.stats, "cov_total"); });
     var covHead = leadsEx ? "Coverage excl. Partially" : "Coverage";
-    var head = '<thead><tr><th class="l">Business Unit</th>' + cols.map(function (c) {
+    var head = '<thead><tr><th class="l">' + run().by + "</th>" + cols.map(function (c) {
       return "<th>" + c[1] + "</th>";
     }).join("") + '<th class="l">' + covHead + "</th></tr></thead>";
     var body = rows.map(function (r, i) {
@@ -211,6 +212,8 @@ const DATA = /*__DATA__*/null;
       var real = v(s, "cov_total"), cov = v(s, "cov_ex_partial"), covCell;
       if (!v(s, "total")) {
         covCell = '<span class="dash">—</span>';
+      } else if (v(s, "not_applicable") === v(s, "total")) {
+        covCell = '<span class="sub">Nothing to automate</span>';
       } else {
         covCell = '<div class="cov"><div class="track"><div class="fill" style="width:' + Math.min(cov, 100) +
           "%;background:" + r.cov_color + '"></div></div><span class="cv" style="color:' + r.cov_ink + '">' +
@@ -240,7 +243,10 @@ const DATA = /*__DATA__*/null;
     $("bu-title").textContent = r.bu;
     options($("sel-bu"), run().rows.map(function (x, i) { return [String(i), x.bu]; }), String(state.bu));
     var countries = r.countries || [], devices = r.devices || [];
-    options($("sel-country"), [["", "All countries"]].concat(countries), state.country);
+    var service = run().by === "Service";
+    $("lab-row").textContent = run().by;
+    $("lab-cut").textContent = service ? "Business Unit" : "Country";
+    options($("sel-country"), [["", service ? "All Business Units" : "All countries"]].concat(countries), state.country);
     options($("sel-device"), [["", "All devices"]].concat(devices.map(function (d) { return [d, d]; })), state.device);
     $("sel-country").disabled = countries.length < 2;
     $("sel-device").disabled = devices.length < 2;

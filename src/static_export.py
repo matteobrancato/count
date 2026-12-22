@@ -117,10 +117,12 @@ def _backlog_share(backlog: int, total: int) -> tuple[float, str] | None:
     return pct, health_ink(COLORS["danger"] if over else COLORS["success"])
 
 
-def _run_entry(run: str, scope: str) -> dict | None:
+def _run_entry(run: str, scope: str, by: str = bl.BY_BU) -> dict | None:
     """One run of one scope: the All-BU table, every BU's detail, the totals.
-    None when the run has no row in this scope (the app shows a notice)."""
-    summary, expanded_by_bu, auto_by_bu = bl._run_data(run, scope)
+    None when the run has no row in this scope (the app shows a notice).  *by* service
+    (Next Gen), a row is a service and its detail is cut by Business Unit."""
+    summary, expanded_by_bu, auto_by_bu = (
+        bl._nextgen_data(by_service=True) if by == bl.BY_SERVICE else bl._run_data(run, scope))
     if summary is None or summary.empty:
         return None
     display = summary[summary["Scope"] == bl._SCOPE_DISPLAY.get(scope, "Website")]
@@ -145,7 +147,9 @@ def _run_entry(run: str, scope: str) -> dict | None:
             if (int(r["Total"]), int(r["Automated"])) != (s["total"], s["automated"]):
                 raise ExportError(f"{bu} {run}: the summary and the detail disagree")
             entry["stats"] = _pack(s)
-            entry["countries"], entry["devices"], entry["cells"] = _cells(expanded, auto)
+            entry["countries"], entry["devices"], entry["cells"] = _cells(
+                expanded.assign(country_label=expanded["bu"]) if by == bl.BY_SERVICE
+                else expanded, auto)
             frames.append(expanded)
             autos.append(auto)
         st_ = dict(zip(FIELDS, entry["stats"]))
@@ -161,7 +165,7 @@ def _run_entry(run: str, scope: str) -> dict | None:
         return None
     total = bl._stats(pd.concat(frames, ignore_index=True),
                       pd.concat(autos, ignore_index=True))
-    return {"run": run, "rows": rows, "total": _pack(total),
+    return {"run": run, "by": by, "rows": rows, "total": _pack(total),
             "bus": sum(1 for r in rows if r["stats"][0])}
 
 
@@ -185,6 +189,10 @@ def build_snapshot(now: datetime | None = None,
                 runs.append(entry)
             elif left_out is not None:
                 left_out.append(f"{bl._SCOPE_DISPLAY.get(scope, 'Website')} / {run}")
+        if scope == "next_gen" and runs:
+            runs.append(_run_entry(bl.RUN_BIG, scope, bl.BY_SERVICE) or {})
+            for entry in runs:                # one run, two tables: named after the rows
+                entry["run"] = f"By {entry['by']}"
         if runs:
             scopes.append({"scope": bl._SCOPE_DISPLAY.get(scope, "Website"),
                            "runs": runs})

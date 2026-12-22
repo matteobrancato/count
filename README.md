@@ -89,7 +89,9 @@ one row per case and country it applies to (`multi_countries`), automated where 
 Country Coverage* says so. `src/nextgen_bs.py` turns the cases into the frames the
 Website's baseline is made of, so the table, the Business Unit's window, the downloads
 and the coverage by area (BrowserStack's folders) are the same code. What BrowserStack
-is missing is under **Data quality**. It replaced the Microservices scope, which read
+is missing is under **Data quality**. *By Service* cuts the same rows by service: the
+folder says it, in the names of the automation plan (`_SERVICES`; a folder that matches
+none keeps its own name). It replaced the Microservices scope, which read
 the same project from TestRail, on 22 December 2026.
 
 It is **read-only** (the module can only issue GET requests) and offered only once both

@@ -794,7 +794,7 @@ def _prebuild_derived() -> None:
     # Other limits than TestRail's, and here a slow answer holds up nobody.
     from . import martech, nextgen_bs
     for name, source, reads in (
-            ("Next Gen", nextgen_bs, (nextgen_bs.rows_by_bu, nextgen_bs.folder_paths)),
+            ("Next Gen", nextgen_bs, (nextgen_bs.rows_by_bu, nextgen_bs.rows_by_service)),
             ("Martech", martech, (martech.fetch_plan, martech.fetch_statuses))):
         if not source.configured():
             continue
