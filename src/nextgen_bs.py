@@ -687,3 +687,49 @@ def cases_frame(cases: Iterable[Case]) -> pd.DataFrame:
           "applies to": ", ".join(_countries(c)) or "no country",
           "automated in": ", ".join(t for t in c.covered if bu_of(t)) or "not stated"}
          for c in cases])
+
+
+def probe_plan() -> list[str]:
+    """TEMPORARY, for `?debug=1`: what the public API says of test plan TP-132.  Names
+    and counts only; removed once the figures read the plan."""
+    root = f"/api/v2/projects/{PROJECT}"
+
+    def runs(d: dict) -> str:
+        found = d.get("test_runs") or []
+        first = {k: str(v)[:60] for k, v in (found[0] if found else {}).items()
+                 if k != "assignee"}
+        return (f"{len(found)} runs, info {d.get('info')}, "
+                f"{[(r.get('identifier'), r.get('name')) for r in found][:60]}, first {first}")
+
+    def plan(d: dict) -> str:
+        body = d.get("test_plan") or d
+        return str({k: (f"{len(v)} × {str(v[:2])[:200]}" if isinstance(v, list)
+                        else str(v)[:120]) for k, v in body.items() if k != "assignee"})
+
+    def tests(d: dict) -> str:
+        found = d.get("test_cases") or []
+        seen: dict[str, int] = {}
+        for c in found:
+            seen[str(c.get("latest_status"))] = seen.get(str(c.get("latest_status")), 0) + 1
+        first = {k: str(v)[:60] for k, v in (found[0] if found else {}).items()
+                 if k not in ("description", "steps", "preconditions", "assignee")}
+        return f"{len(found)} tests, info {d.get('info')}, statuses {seen}, first {first}"
+
+    out = []
+    for path, params, say in (
+            ("/test-plans/TP-132", {}, plan), ("/test-plans/TP-132/test-runs", {}, runs),
+            ("/test-plans/STP-435", {}, plan), ("/test-plans/STP-435/test-runs", {}, runs),
+            ("/test-plans", {"page_size": _PAGE_SIZE},
+             lambda d: str([(p.get("identifier"), p.get("name")) for p in d.get("test_plans") or []])),
+            ("/test-runs", {"page_size": _PAGE_SIZE}, runs),
+            ("/test-runs/TR-514", {"minify": "true"}, lambda d: plan(d.get("test_run") or d)),
+            ("/test-runs/TR-434/test-cases", {"page_size": _PAGE_SIZE}, tests),
+            ("/test-runs/TR-514/test-cases", {"page_size": _PAGE_SIZE}, tests),
+            ("/test-runs/TR-505/test-cases", {"page_size": _PAGE_SIZE, "minify": "true"}, tests)):
+        try:
+            # The page is public: no person's address on it.
+            out.append(re.sub(r"[\w.+-]+@[\w.-]+", "(address)",
+                              f"{path}: {say(_get(root + path, params))}"))
+        except (BrowserStackError, KeyError, TypeError, ValueError) as exc:
+            out.append(f"{path}: {type(exc).__name__} {exc}")
+    return out
