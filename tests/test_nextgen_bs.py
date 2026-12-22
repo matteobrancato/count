@@ -775,6 +775,29 @@ class TestPage:
         assert [r.options for r in at.radio] == [["By Business Unit", "By Service"]]
         assert any("not counted here: 461 tests in 2 runs" in c.value for c in at.caption)
 
+    def test_a_window_with_nothing_to_automate_shows_no_coverage(self):
+        """Importer's tests are all Not Applicable: the table says "Nothing to automate"
+        and its window said 0.0%, 80 points below the target (2026-12-22)."""
+        def app(plan):
+            from src import nextgen_bs as ng
+            from src.ui import backlog_tab as bl
+            from src.ui import coverage_tab
+            saved = (ng._fetch_plan, ng.load, ng.folder_paths, bl.global_filter.current)
+            ng._fetch_plan, ng.load, ng.folder_paths = (
+                lambda: plan, lambda: ([], 1.0), lambda: {})
+            bl.global_filter.current = lambda: ("next_gen", "Importer")
+            try:
+                bl.render_detail(popup=True)
+                coverage_tab._nextgen_coverage("Importer")
+            finally:
+                ng._fetch_plan, ng.load, ng.folder_paths, bl.global_filter.current = saved
+        at = AppTest.from_function(app, args=(_as_read(),), default_timeout=30).run()
+        assert not at.exception, at.exception
+        panel = next(m.value for m in at.markdown if "class='panel'" in m.value)
+        assert "Nothing to automate" in panel and "0.0%" not in panel.replace("100.0%", "")
+        assert [m.value for m in at.metric if m.label == "Coverage"] == ["—"]
+        assert "Nothing to automate" in at.info[0].value
+
     def test_a_failure_shows_an_error_and_no_figure(self):
         at = _draw(fails="HTTP 500")
         assert not at.exception, at.exception

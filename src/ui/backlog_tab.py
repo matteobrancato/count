@@ -1892,6 +1892,10 @@ def _coverage_panel_html(s: dict) -> str:
     """The BU's coverage over the WHOLE baseline, against the target, and the two
     other readings of it, each under its full name so that neither can be quoted as
     "the coverage"."""
+    if s["total"] and s["not_applicable"] == s["total"]:
+        # As in the table: a red 0.0% would report as missing what nobody can do.
+        return _panel_html("Coverage", "", "Nothing to automate", "",
+                           [("Not Applicable", f"{s['na_pct']:.1f}%")])
     cov = s["cov_total"]
     _dot, color = coverage_health(cov)
     facts = [("Coverage vs Automatable", f"{s['cov_automatable']:.1f}%")]

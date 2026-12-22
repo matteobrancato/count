@@ -273,14 +273,16 @@ const DATA = /*__DATA__*/null;
     if (!isPlan() || v(all, "to_be_updated")) t.push(tile("To be updated", num(v(s, "to_be_updated")), cases(v(s, "u_tbu"))));
     t.push(tile("Not applicable", num(v(s, "not_applicable")), cases(v(s, "u_na"))));
     if (v(all, "unknown")) t.push(tile("Unknown", num(v(s, "unknown")), ""));
-    var line = [["Coverage", v(s, "cov_total")], ["Coverage vs Automatable", v(s, "cov_automatable")]];
+    // As in the table: nothing to automate is not a coverage of 0%.
+    var none = v(s, "not_applicable") === v(s, "total");
+    var line = none ? [] : [["Coverage", v(s, "cov_total")], ["Coverage vs Automatable", v(s, "cov_automatable")]];
     if (v(s, "partially_automated")) line.push(["Coverage excl. Partially Automated", v(s, "cov_ex_partial")]);
     line.push(["Not Applicable", v(s, "na_pct")]);
     var fw = (isMapp() ? [["ios", "iOS"], ["android", "Android"]]
       : [["java", "Java"], ["testim", "TestIM"], ["playwright", "Playwright"]])
       .filter(function (f) { return v(s, f[0]) > 0; });
     $("bu-body").innerHTML = '<div class="tiles sm">' + t.join("") + "</div>" +
-      '<div class="line">' + line.map(function (p) {
+      '<div class="line">' + (none ? "<span>Nothing to automate</span>" : "") + line.map(function (p) {
         return '<span><span class="k">' + p[0] + "</span> <b>" + pct(p[1]) + "</b></span>";
       }).join("") + "</div>" +
       (fw.length ? '<div class="line"><span class="k">Automated by framework</span>' + fw.map(function (f) {

@@ -695,6 +695,10 @@ def _render_coverage_section(
                    f"figure as the Backlog tab. A further {partial:,} rows "
                    f"belong to cases automated elsewhere (Partially "
                    f"Automated there).")
+    if total and expanded["category"].eq("not_applicable").all():
+        c4.metric("Coverage", "—", help="Every row is Not Applicable.")
+        st.info("Nothing to automate here: every row is Not Applicable.")
+        return
     _cov_help = ("Automated rows ÷ baseline rows — the SAME basis as the "
                  "Backlog tab, so the two agree.")
     if show_target:
