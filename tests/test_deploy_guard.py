@@ -2,13 +2,19 @@
 
 On 2026-09-28 Streamlit Cloud ran the new app.py with the src/ modules it had
 imported before the pull, and the whole app crashed on a function the old
-backlog_tab did not have.  What is locked here is the detection only — the
-sys.modules purge itself is what Streamlit's own watcher does.
+backlog_tab did not have.  On 2026-12-22 the pages that were open during a push showed
+"KeyError: 'src'": several runs were dropping and importing the modules at once.
 """
 from __future__ import annotations
 
+import contextlib
 import os
+import pathlib
+import subprocess
+import sys
 import types
+
+import pytest
 
 import deploy_guard as dg
 
@@ -26,45 +32,149 @@ def _module(tmp_path, name, source_age, bytecode_age):
     return mod
 
 
-def test_a_source_newer_than_its_bytecode_is_stale(tmp_path):
+def test_at_first_sight_a_source_newer_than_its_bytecode_is_stale(tmp_path):
     modules = {"src.ui.backlog_tab": _module(tmp_path, "a", source_age=10, bytecode_age=100),
-               "src.leakage": _module(tmp_path, "b", source_age=100, bytecode_age=10)}
-    assert dg.stale_modules(modules) == ["src.ui.backlog_tab"]
+               "src.leakage": _module(tmp_path, "b", source_age=100, bytecode_age=10),
+               "streamlit.x": _module(tmp_path, "c", source_age=10, bytecode_age=100)}
+    assert dg.older_than_source(modules) == ["src.ui.backlog_tab"]
 
 
-def test_other_packages_are_never_touched(tmp_path):
-    modules = {"streamlit.x": _module(tmp_path, "c", source_age=10, bytecode_age=100)}
-    assert dg.stale_modules(modules) == []
+@pytest.fixture
+def deployed(tmp_path, monkeypatch):
+    """The guard on a package of its own, loaded once; the real src is not touched."""
+    root = tmp_path / "pkg"
+    (root / "ui").mkdir(parents=True)
+    for name in ("__init__.py", "a.py", "ui/b.py"):
+        (root / name).write_text("", encoding="utf-8")
+    real = dg.sources
+    loaded = {"src": 1, "src.a": 2, "streamlit": 3}
+    monkeypatch.setattr(dg, "sources", lambda: real(root))
+    monkeypatch.setattr(dg, "sys", types.SimpleNamespace(modules=loaded))
+    assert dg.reload_after_deploy() == []                     # the first run
+    return root, loaded
 
 
-def test_without_bytecode_a_change_since_first_seen_is_stale(tmp_path):
-    """A host that writes no bytecode: the guard compares with the source's
-    date the first time it saw the module."""
-    mod = _module(tmp_path, "d", source_age=100, bytecode_age=100)
-    os.remove(mod.__cached__)
-    seen: dict[str, float] = {}
-    assert dg.stale_modules({"src.x": mod}, seen) == []           # first sight
-    later = os.path.getmtime(mod.__file__) + 60
-    os.utime(mod.__file__, (later, later))                         # a deploy
-    assert dg.stale_modules({"src.x": mod}, seen) == ["src.x"]
+def _touch(path):
+    later = path.stat().st_mtime + 60
+    os.utime(path, (later, later))
+
+
+def test_a_changed_file_drops_our_modules_once(deployed):
+    root, loaded = deployed
+    _touch(root / "a.py")
+    assert dg.reload_after_deploy() == ["a"] and loaded == {"streamlit": 3}
+    loaded["src"] = 4
+    assert dg.reload_after_deploy() == [] and loaded["src"] == 4
+
+
+def test_a_module_streamlit_already_dropped_is_still_a_deploy(deployed):
+    """Its own watcher evicts what changed before the guard looks, and a module loaded
+    later used to look like one more deploy: four reloads for one push (2026-12-22)."""
+    root, loaded = deployed
+    _touch(root / "ui" / "b.py")                              # not among the loaded ones
+    assert dg.reload_after_deploy() == ["b"] and loaded == {"streamlit": 3}
+    loaded["src.ui.b"] = 5
+    assert dg.reload_after_deploy() == []
+
+
+def test_a_file_added_or_removed_is_a_deploy(deployed):
+    root, _loaded = deployed
+    (root / "new.py").write_text("", encoding="utf-8")
+    assert dg.reload_after_deploy() == ["new"]
+    (root / "new.py").unlink()
+    assert dg.reload_after_deploy() == ["new"]
+
+
+# ── the imports of app.py ─────────────────────────────────────────────────────
+def _import_block() -> str:
+    """The first lines of app.py, up to the loop that imports src and its end."""
+    text = pathlib.Path("app.py").read_text(encoding="utf-8")
+    return text[:text.index("logger = logging.getLogger")]
 
 
 def test_app_runs_the_guard_before_anything_from_src():
-    import pathlib
-    lines = pathlib.Path("app.py").read_text(encoding="utf-8").splitlines()
-    guard = next(i for i, ln in enumerate(lines)
-                 if ln.startswith("deploy_guard.reload_after_deploy()"))
-    first_src = next(i for i, ln in enumerate(lines) if ln.startswith("from src"))
+    lines = _import_block().splitlines()
+    guard = next(i for i, ln in enumerate(lines) if "deploy_guard.reload_after_deploy()" in ln)
+    first_src = next(i for i, ln in enumerate(lines) if ln.strip().startswith("from src"))
     assert guard < first_src
 
 
-def test_stale_bytecode_is_trusted_only_at_first_sight(tmp_path):
-    """A host that cannot rewrite bytecode keeps an old .pyc: after one reload
-    the module must not look stale again on every run."""
-    mod = _module(tmp_path, "e", source_age=10, bytecode_age=100)
-    seen: dict[str, float] = {}
-    assert dg.stale_modules({"src.y": mod}, seen) == ["src.y"]    # first sight
-    assert dg.stale_modules({"src.y": mod}, seen) == []           # known now
+def _fresh_python(code: str) -> str:
+    """Run *code* in an interpreter of its own: it empties sys.modules."""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+                          timeout=100)
+    assert done.returncode == 0, done.stderr[-1500:]
+    return done.stdout
+
+
+def test_pages_open_during_a_deploy_do_not_fail():
+    """Five pages run app.py's imports while another thread keeps taking the modules
+    away, as Streamlit's watcher does in each session."""
+    out = _fresh_python(f"""
+import logging, sys, threading, time, traceback
+logging.disable(logging.CRITICAL)
+block = compile({_import_block()!r}, "app.py", "exec")
+stop, failed, done = threading.Event(), [], []
+def evict():
+    for _ in range(12):
+        time.sleep(0.15)
+        for name in [n for n in list(sys.modules) if n.split(".")[0] in ("src", "deploy_guard")]:
+            sys.modules.pop(name, None)
+def page():
+    while not stop.is_set():
+        scope = {{"__name__": "page"}}
+        try:
+            exec(block, scope)
+            assert scope["backlog_tab"].render_page and scope["COLORS"]
+            done.append(1)
+        except BaseException:
+            failed.append(traceback.format_exc()[-300:])
+        time.sleep(0.02)
+threads = [threading.Thread(target=page) for _ in range(5)]
+[t.start() for t in threads]
+evict(); stop.set(); [t.join() for t in threads]
+print(len(done) >= 5, failed[:2])
+""")
+    assert out.strip().endswith("True []"), out
+
+
+def test_code_that_does_not_load_is_still_an_error():
+    out = _fresh_python(f"""
+import sys, time, types
+time.sleep = lambda s: None
+sys.modules["src"] = types.ModuleType("src")          # a package without our modules
+sys.modules["deploy_guard"] = types.SimpleNamespace(reload_after_deploy=lambda: [])
+import importlib.abc
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.startswith("deploy_guard"): raise ImportError("broken")
+sys.meta_path.insert(0, Block())
+try:
+    exec({_import_block()!r}, {{"__name__": "page"}})
+    print("loaded")
+except ImportError:
+    print("raised")
+""")
+    assert out.strip() == "raised"
+
+
+def test_a_run_a_deploy_overtook_starts_again(monkeypatch):
+    from src.ui import isolation
+    again, shown = [], []
+    monkeypatch.setattr(isolation, "st", types.SimpleNamespace(
+        session_state={}, rerun=lambda: again.append(1), error=shown.append, code=shown.append,
+        expander=lambda _l: contextlib.nullcontext()))
+
+    def fails():
+        raise ValueError("two versions at once")
+    isolation.render_isolated(fails, "Backlog")
+    assert not again and "two versions at once" in shown[0]       # an error of its own: shown
+    monkeypatch.setitem(sys.modules, isolation.__name__, types.ModuleType("the new code"))
+    isolation.render_isolated(fails, "Backlog")
+    assert again == [1]
+    isolation.render_isolated(fails, "Backlog")                   # still failing: no loop
+    assert again == [1] and "two versions at once" in shown[-2]
 
 
 # ── computed caches: cleared on a deploy, downloads kept (2026-10-13) ────────
@@ -88,7 +198,6 @@ def test_every_cache_is_either_downloaded_data_or_a_computed_number():
     """A cache added under plain @st.cache_data is downloaded data and survives
     a deploy; anything computed must use `computed_cache`, or new logic would
     be served old numbers until the next full reload."""
-    import pathlib
     import re
     downloaded = {"_fetch_cases_cached", "_fetch_labels_cached", "_fetch_sections_cached",
                   "fetch_case_fields", "fetch_case_types", "fetch_priorities", "fetch_suite",
@@ -103,6 +212,26 @@ def test_every_cache_is_either_downloaded_data_or_a_computed_number():
         found |= set(re.findall(r"@st\.cache_data\([^\n]*\)\ndef (\w+)",
                                 path.read_text(encoding="utf-8")))
     assert found == downloaded
+
+
+def test_a_computed_number_belongs_to_the_code_that_computed_it():
+    """A run of the old code can finish after the deploy and store its result: under a
+    key of its own, the new code never reads it."""
+    from src import freshness
+    from src.ui import data_quality
+    assert data_quality._scan.__wrapped__.__qualname__ == f"_scan@{freshness._CODE}"
+
+
+def test_what_another_version_left_in_memory_is_freed(monkeypatch):
+    import importlib.util
+
+    from src import freshness
+    cleared = []
+    old = types.SimpleNamespace(clear=lambda: cleared.append(1))
+    monkeypatch.setattr(sys, "_count_computed_caches", {"0ld": [old, old]}, raising=False)
+    spec = importlib.util.spec_from_file_location("src._freshness_again", freshness.__file__)
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    assert cleared == [1, 1] and set(sys._count_computed_caches) == {freshness._CODE}
 
 
 def test_clear_computed_clears_what_was_registered(monkeypatch):

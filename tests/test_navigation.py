@@ -190,7 +190,10 @@ class TestTableAndWindowAgree:
         src = inspect.getsource(bl.render)
         assert src.index("take_handed_over()") < src.index("global_filter.current()")
 
-    def test_the_page_draws_the_backlog_through_render_page(self):
+    def test_the_page_draws_the_backlog_through_render_page(self, monkeypatch):
+        import deploy_guard
+        # Reloading src here would leave the other tests with two copies of it.
+        monkeypatch.setattr(deploy_guard, "reload_after_deploy", list)
         import app
         fn = app._SECTIONS[0][1]
         assert (fn.__module__, fn.__name__) == ("src.ui.backlog_tab", "render_page")

@@ -14,10 +14,13 @@ never protected anything.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import sys
 import threading
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import streamlit as st
@@ -139,15 +142,33 @@ def clear_everything() -> None:
 # its own function's source, so a change to logic it CALLS — a rule, an
 # expansion — never reached it: the old numbers stayed until the next full
 # reload (three times in two weeks, the last on Trekpleister, 2026-10-13).
-# Computed caches are declared with `computed_cache`; on a deploy the guard
-# calls the OUTGOING code's `clear_computed`, so the new logic recomputes from
-# the payloads already downloaded instead of waiting for a ~13-minute reload.
+# Computed caches are declared with `computed_cache`, which keeps each value under
+# the version of the code that computed it: the new logic recomputes from the payloads
+# already downloaded instead of waiting for a ~13-minute reload.  Clearing them on a
+# deploy was not enough: a run of the old code still going put its result back, and the
+# new page read it (2026-12-22, a list of checks the new code did not have).
+def _code_version() -> str:
+    digest = hashlib.sha1(usedforsecurity=False)
+    for path in sorted(Path(__file__).parent.rglob("*.py")):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
+
+
+_CODE = _code_version()
+# {version: its caches}, on `sys` so that this version can free what the ones before it
+# left in memory, even when their modules are gone.
+_BY_VERSION: dict[str, list] = sys.__dict__.setdefault("_count_computed_caches", {})
+for _old in [v for v in _BY_VERSION if v != _CODE]:
+    for _cache in _BY_VERSION.pop(_old, []):
+        _cache.clear()
 _COMPUTED: list = []
+_BY_VERSION[_CODE] = _COMPUTED
 
 
 def computed_cache(**kwargs):
     """`st.cache_data(**kwargs)` for a value computed from downloaded data."""
     def wrap(fn):
+        fn.__qualname__ = f"{fn.__qualname__}@{_CODE}"      # part of Streamlit's cache key
         cached = st.cache_data(**kwargs)(fn)
         _COMPUTED.append(cached)
         return cached

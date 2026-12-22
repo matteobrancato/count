@@ -1,32 +1,46 @@
 from __future__ import annotations
 
 import logging
+import sys
+import threading
 import time
 import traceback
 from contextlib import contextmanager
 
 import streamlit as st
 
-import deploy_guard
+# After a deploy every open page runs again at once, and two things take modules away
+# while they do: the guard, and Streamlit's own watcher.  A run caught half-way through
+# its imports ended in "KeyError: 'src'" on the page of whoever had it open (seen at every
+# deploy in the log, reported on 2026-12-22).  So one run imports at a time, and what the
+# watcher took away is imported again.  The lock is on `sys`, which outlives the modules.
+for _wait in (0.1, 0.2, 0.4, 0.8, 1.6, None):
+    try:
+        with sys.__dict__.setdefault("_count_import_lock", threading.RLock()):
+            import deploy_guard
 
-# Before anything from src/: after a deploy, drop the modules imported from the
-# previous code, or the new app.py runs against them (see deploy_guard).
-deploy_guard.reload_after_deploy()
+            # Before anything from src/: drop the modules imported from the previous
+            # code, or the new app.py runs against them (see deploy_guard).
+            deploy_guard.reload_after_deploy()
 
-# E402 on purpose: these imports MUST follow the guard, or a deploy runs the new
-# app.py against the old src/ modules (see deploy_guard).
-from src import features, freshness, nextgen_bs  # noqa: E402
-from src import testrail_client as tr  # noqa: E402
-from src.methodology import METHODOLOGY_MD  # noqa: E402
-from src.ui import (  # noqa: E402
-    backlog_tab,
-    data_quality,
-    global_filter,
-    isolation,
-    overview_tab,
-    styles,
-)
-from src.ui.styles import COLORS  # noqa: E402
+            from src import features, freshness, nextgen_bs
+            from src import testrail_client as tr
+            from src.methodology import METHODOLOGY_MD
+            from src.ui import (
+                backlog_tab,
+                data_quality,
+                global_filter,
+                isolation,
+                overview_tab,
+                styles,
+            )
+            from src.ui.styles import COLORS
+        break
+    except (KeyError, AttributeError, ImportError):
+        if _wait is None:
+            raise                     # not a race: the code itself does not load
+        sys.modules.pop("deploy_guard", None)
+        time.sleep(_wait)
 
 logger = logging.getLogger(__name__)
 
@@ -345,6 +359,7 @@ def main() -> None:
             _warm_up(cold)
             _render_isolated(render_fn, label, anim_key)
     except Exception as exc:  # noqa: BLE001 — global safety net, never crash the app
+        isolation.rerun_if_overtaken()
         logger.exception("Unexpected failure in the %s tab", label)
         st.error(f"Unexpected error: {exc}")
         with st.expander("Traceback"):
@@ -371,4 +386,8 @@ def _prebuild() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        isolation.rerun_if_overtaken()
+        raise

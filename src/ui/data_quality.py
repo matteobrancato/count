@@ -552,6 +552,8 @@ def render_body(scope: str = "website") -> None:
         section_title("Hygiene, with no effect on the figures", top=10)
         show(_HYGIENE)
 
+    if not frames_for_csv:              # only cases of other Business Units: nothing to fix
+        return
     combined = pd.concat(frames_for_csv, ignore_index=True)
     st.download_button(
         "⬇ Clean-up list (CSV)",
