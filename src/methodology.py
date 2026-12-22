@@ -88,8 +88,9 @@ Business Unit, and a row here is one test of one run. Its result in the plan dec
 Applicable** is Not Applicable, anything else is Backlog, still to be automated. The case's
 own Automation Status decides nothing: where it says otherwise the page says for how many
 tests, and Data quality lists them. The whole plan is counted, the CMS draft and the
-reference backlog included; some tests of the reference are also in the run of a service,
-and the page says how many are counted twice. Only the runs of no Business Unit of this
+reference backlog included. A test of the reference that is also in the run of a service
+is counted once, there, with the service's result: the page says how many they are, and
+the total is lower than BrowserStack's by as many. Only the runs of no Business Unit of this
 dashboard are left out, and named under the table. **By Service** cuts the same rows by
 service instead of by Business Unit, so both tables have one total; a run that covers its
 service for everybody at once is "Not split by BU".

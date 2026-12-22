@@ -7,7 +7,8 @@ THE RULE: test plan TP-132, "AQA: NextGen Automation Backlog", says what is to b
 automated and what is.  It has a sub-plan per service and, in it, a run per Business
 Unit; one row here is one test of one run, and the result it has there decides it:
 Passed, Passed (stubbed) and Passed with issue are automated, Not Applicable is Not
-Applicable, anything else is still to be automated (Matteo, 2026-12-22).
+Applicable, anything else is still to be automated (Matteo, 2026-12-22).  A test of the
+plan's reference backlog that a service's run holds too is counted once, in the service.
 
 Until that day the rows were the regression cases, one per country, read from the
 cases' own fields.  The arithmetic was right and the fields were not: services the team
@@ -324,10 +325,30 @@ def tests() -> pd.DataFrame:
         category=out["result"].map(category_of))
 
 
-def counted() -> pd.DataFrame:
-    """The tests the figures are made of: all but those of no Business Unit here."""
+def _of_a_bu_here() -> tuple[pd.DataFrame, pd.Series]:
+    """(the tests of a Business Unit on this dashboard, which of them are repeated): the
+    reference backlog holds cases that are in the run of a service as well."""
     every = tests()
-    return every[every["bu"].ne("")].reset_index(drop=True)
+    ours = every[every["bu"].ne("")]
+    rows = list(zip(ours["service"], ours["case_id"], strict=True))
+    held = {case for service, case in rows if service != REFERENCE and case}
+    # A set and not `isin`: 12 ms a time on text, and the page asks five times.
+    return ours, pd.Series([service == REFERENCE and case in held for service, case in rows],
+                           index=ours.index, dtype=bool)
+
+
+def counted() -> pd.DataFrame:
+    """The tests the figures are made of: all but those of no Business Unit here, and a
+    test of the reference backlog that a service has too is counted there, with the
+    service's result (Matteo, 2026-12-22)."""
+    ours, again = _of_a_bu_here()
+    return ours[~again].reset_index(drop=True)
+
+
+def repeated() -> pd.DataFrame:
+    """The tests of the reference backlog left out because a service has them."""
+    ours, again = _of_a_bu_here()
+    return ours[again].reset_index(drop=True)
 
 
 def not_counted() -> tuple[int, int]:
@@ -339,19 +360,8 @@ def not_counted() -> tuple[int, int]:
 def without_tests() -> list[str]:
     """The services this module knows that have no test in the plan any more: the total
     went down for it, and the page has to say so."""
-    there = set(counted()["service"])
+    there = set(_of_a_bu_here()[0]["service"])
     return [name for name in SERVICE_NAMES if name not in there]
-
-
-def counted_twice() -> tuple[int, int]:
-    """(tests of the reference backlog that the run of a service holds too, those of them
-    still open in the reference and already settled there)."""
-    rows = counted()
-    reference = rows["service"].eq(REFERENCE)
-    others = rows[~reference]
-    both = rows[reference & rows["case_id"].isin(others["case_id"])]
-    settled = others.loc[others["category"].ne("backlog"), "case_id"]
-    return len(both), int((both["category"].eq("backlog") & both["case_id"].isin(settled)).sum())
 
 
 def new_results() -> list[str]:

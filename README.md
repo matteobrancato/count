@@ -93,7 +93,8 @@ made of, so the table, the Business Unit's window, the downloads and the coverag
 
 The whole plan is counted. `_SERVICE_OF_PLAN` only gives the sub-plans their name and
 order on the page: a new one is a new row, under its own name, and one that disappears is
-named under the table. Left out are the runs of no Business Unit on this dashboard. The
+named under the table. Left out are the runs of no Business Unit on this dashboard, and the
+tests of the reference backlog that a service's run holds too, which count there. The
 Automation Status of the cases decides nothing; where it contradicts the plan, **Data
 quality** lists the tests.
 

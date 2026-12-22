@@ -418,10 +418,11 @@ class TestTheRule:
             "Address Lookup": (42, 42, 0, 0), "Shopping List": (208, 159, 0, 49),
             "Waiting Room": (10, 10, 0, 0), "Form Management": (438, 325, 25, 88),
             "Form Builder": (66, 2, 39, 25), "CIAM": (21, 0, 21, 0), "Importer": (12, 0, 0, 12),
-            "CMS (draft)": (89, 0, 0, 89), "Reference Backlog": (238, 10, 227, 1)}
+            "CMS (draft)": (89, 0, 0, 89),
+            "Reference Backlog": (173, 0, 172, 1)}      # 238 in the plan, 65 in a service too
         by_bu = bl._nextgen_data()[0]
         for table in (by_service, by_bu):
-            assert tuple(table[cols].sum()) == (1376, 711, 314, 351)
+            assert tuple(table[cols].sum()) == (1311, 701, 259, 351)
         assert by_bu["BU"].tolist() == [
             b for b in gf.bus_for_scope("next_gen") if b != "Watsons Ukraine"]
 
@@ -433,18 +434,32 @@ class TestNothingIsLeftOutInSilence:
         assert ("In TP-132 but not counted here: 461 tests in 2 runs of no Business Unit on "
                 "this dashboard.") in bl._nextgen_notes()
 
-    def test_what_is_counted_twice_is_said(self, project):
+    def test_a_test_of_the_reference_that_a_service_has_is_counted_once(self, project):
         """The reference backlog repeats cases that are in the run of a service, most of
-        them still open there and done here: the total has them both."""
+        them still open there and done here: the service's result is the one that counts
+        (Matteo, 2026-12-22)."""
         project(_plan(("STP-442", "", {"C1": "No-Run", "C2": "passed", "C3": "No-Run",
                                        "C4": "No-Run", "C5": "No-Run"}),
                       ("STP-436", "DRG", {"C1": "passed", "C2": "passed", "C4": "blocked"}),
                       ("STP-436", "WTR", {"C1": "blocked"}),
                       ("STP-436", "XYZ", {"C3": "passed"})))       # of no BU here
-        assert ng.counted_twice() == (3, 1)
-        assert any(n.startswith("3 tests of the Reference Backlog are also in the run of a "
-                                "service, so they are counted twice; 1 of them")
-                   for n in bl._nextgen_notes())
+        assert sorted(ng.repeated()["case_id"]) == ["C1", "C2", "C4"]
+        ours = ng.counted()
+        assert ours[ours["service"] == ng.REFERENCE]["case_id"].tolist() == ["C3", "C5"]
+        assert ours[ours["case_id"] == "C1"]["category"].tolist() == ["automated", "backlog"]
+        note = ("3 tests of the Reference Backlog are also in the run of a service: counted "
+                "once, there, with the service's result.")
+        assert note in bl._nextgen_notes()
+        assert bl._repeated_note(ng.REFERENCE) == bl._repeated_note(ng.NO_BU) == note
+        assert bl._repeated_note("Drogas") == bl._repeated_note("Shopping List") == ""
+
+    def test_a_reference_wholly_in_the_services_has_not_left_the_plan(self, project):
+        plan = _as_read()
+        plan["tests"] = [t for t in plan["tests"] if t["plan"] != "STP-442" or
+                         t["case_id"].startswith("C435")]
+        project(plan)
+        assert ng.REFERENCE not in ng.rows_by_service() and ng.without_tests() == []
+        assert len(ng.repeated()) == 65
 
     def test_a_new_service_is_a_row_of_its_own(self, project):
         project(_plan(("STP-500", "DRG", {"C1": "passed"}), ("STP-436", "DRG", {"C2": "passed"})))
@@ -463,7 +478,8 @@ class TestNothingIsLeftOutInSilence:
     def test_every_test_is_counted_or_named(self, project):
         plan = _as_read()
         project(plan)
-        assert len(ng.counted()) + ng.not_counted()[0] == len(plan["tests"]) == 1837
+        assert (len(ng.counted()) + len(ng.repeated()) + ng.not_counted()[0]
+                == len(plan["tests"]) == 1837)
 
     def test_a_result_nobody_has_explained_is_named(self, project):
         project(_plan(("STP-436", "DRG", {"C1": "Signed off", "C2": "blocked"})))
@@ -527,7 +543,7 @@ class TestNothingIsLeftOutInSilence:
         def down():
             raise ng.BrowserStackError("HTTP 500")
         monkeypatch.setattr(ng, "load", down)
-        assert bl._nextgen_data()[0]["Total"].sum() == 1376
+        assert bl._nextgen_data()[0]["Total"].sum() == 1311
         assert "could not be checked" in bl._unconfirmed_note()
 
     def test_the_link_opens_the_case(self):
@@ -551,7 +567,7 @@ class TestItGoesThroughTheBacklogs:
         _summary, by_bu, _auto = bl._run_data(bl.RUN_BIG, "next_gen")
         total = bl._total_row(by_bu, "next_gen")
         assert (total["Total"], total["Automated"], total["Coverage %"],
-                total["Coverage vs Automatable %"]) == (1376, 711, 51.7, 69.4)
+                total["Coverage vs Automatable %"]) == (1311, 701, 53.5, 73.0)
 
     def test_the_total_row_opens_nothing(self, project):
         project(_as_read())
@@ -612,6 +628,16 @@ class TestItGoesThroughTheBacklogs:
         assert sum(str(k).startswith("Run TR-") for k in recipe) == 6
         assert recipe["Result of the test in the run"].startswith("Passed, Passed (stubbed)")
 
+    def test_the_download_names_the_tests_the_run_shows_and_the_page_does_not(self, project):
+        project(_as_read())
+        said = {cat: dict(bl._nextgen_recipe(ng.REFERENCE, cat, 1, 1).values.tolist()).get(
+            "Shown there and not counted here", "") for cat in ("backlog", "automated",
+                                                                "not_applicable", "total")}
+        assert said["backlog"].startswith("55 of the Reference Backlog, counted in the run")
+        assert said["automated"].startswith("10 of") and said["total"].startswith("65 of")
+        assert said["not_applicable"] == ""
+        assert "Shown there" not in bl._nextgen_recipe("Drogas", "total", 1, 1).to_string()
+
     def test_the_pivot_cuts_a_bu_by_service_and_a_service_by_bu(self, project, monkeypatch):
         project(_as_read())
         seen = []
@@ -645,7 +671,7 @@ class TestItGoesThroughTheBacklogs:
                          for by in (bl.BY_BU, bl.BY_SERVICE))
         stats = dict(zip(se.FIELDS, bus["total"]))
         assert bus["total"] == services["total"]
-        assert (stats["total"], stats["automated"], stats["backlog"]) == (1376, 711, 314)
+        assert (stats["total"], stats["automated"], stats["backlog"]) == (1311, 701, 259)
         assert (bus["cut"], services["cut"]) == ("Service", "Business Unit")
         assert (bus["bus"], services["bus"]) == (8, 12)          # "Not split by BU" is no BU
         drogas = next(r for r in bus["rows"] if r["bu"] == "Drogas")

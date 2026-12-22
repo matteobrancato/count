@@ -1780,6 +1780,9 @@ def _nextgen_recipe(bu: str, category: str, n_rows: int, n_cases: int) -> pd.Dat
     mine = nextgen_bs.counted()
     service = nextgen_bs.is_service(bu)
     mine = mine[mine["service" if service else "bu"] == bu].drop_duplicates("run")
+    again = nextgen_bs.repeated()
+    again = again[again["run"].isin(mine["run"])
+                  & (again["category"].eq(category) | (category == "total"))]
     return pd.DataFrame([
         {"Field": "Service" if service else "Business Unit", "Filter": bu},
         {"Field": "Test plan", "Filter": nextgen_bs.PLAN},
@@ -1788,6 +1791,9 @@ def _nextgen_recipe(bu: str, category: str, n_rows: int, n_cases: int) -> pd.Dat
         {"Field": "Result of the test in the run", "Filter": _PLAN_RESULTS.get(category, "")},
         {"Field": "", "Filter": ""},
         {"Field": "EXPECTED", "Filter": f"{n_rows:,} tests over {n_cases:,} cases"},
+        *([{"Field": "Shown there and not counted here",
+            "Filter": f"{len(again):,} of the {nextgen_bs.REFERENCE}, counted in the run of "
+                      f"their service: {', '.join(again['case_id'])}"}] if len(again) else []),
         {"Field": "Careful", "Filter": "the Automation Status of the case is not what decides: "
                                        "it is one for every Business Unit, and often older"},
     ])
@@ -2394,15 +2400,25 @@ def _unconfirmed_note(name: str = "") -> str:
             f"own `{nextgen_bs.F_STATUS}` does not say Automated{split}.")
 
 
+def _repeated_note(name: str = "") -> str:
+    """The tests of the reference backlog that are counted in a service instead, for the
+    readers who would miss them: of the whole table, of the reference, and of the runs
+    not split by Business Unit, where it is."""
+    if name not in ("", nextgen_bs.REFERENCE, nextgen_bs.NO_BU):
+        return ""
+    n = len(nextgen_bs.repeated())
+    if not n:
+        return ""
+    them, are = ("test", "is") if n == 1 else ("tests", "are")
+    return (f"{n:,} {them} of the {nextgen_bs.REFERENCE} {are} also in the run of a service: "
+            f"counted once, there, with the service's result.")
+
+
 def _nextgen_notes() -> list[str]:
     """What the reader of Next Gen's table has to know that no row of it says."""
     notes = [note] if (note := _unconfirmed_note()) else []
-    twice, settled = nextgen_bs.counted_twice()
-    if twice:
-        notes.append(
-            f"{twice:,} tests of the {nextgen_bs.REFERENCE} are also in the run of a service, so "
-            f"they are counted twice; {settled:,} of them are still to be automated in the "
-            f"reference and already automated or Not Applicable in the service.")
+    if note := _repeated_note():
+        notes.append(note)
     tests, runs = nextgen_bs.not_counted()
     if tests:
         notes.append(f"In {nextgen_bs.PLAN} but not counted here: {tests:,} tests in {runs:,} "
@@ -2730,5 +2746,6 @@ def render_detail(*, popup: bool = False) -> None:
                 if run == RUN_EXT else f"No {run} rows for **{bu}** in this scope.")
         return
     _detail_view(bu, scope, expanded_by_bu, auto_by_bu, run=run)
-    if scope == "next_gen" and (note := _unconfirmed_note(bu)):
-        st.caption(note)
+    if scope == "next_gen" and (notes := [n for n in (_unconfirmed_note(bu),
+                                                      _repeated_note(bu)) if n]):
+        st.caption("  \n".join(notes))
