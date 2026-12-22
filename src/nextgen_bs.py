@@ -694,18 +694,6 @@ def probe_plan() -> list[str]:
     and counts only; removed once the figures read the plan."""
     root = f"/api/v2/projects/{PROJECT}"
 
-    def runs(d: dict) -> str:
-        found = d.get("test_runs") or []
-        first = {k: str(v)[:60] for k, v in (found[0] if found else {}).items()
-                 if k != "assignee"}
-        return (f"{len(found)} runs, info {d.get('info')}, "
-                f"{[(r.get('identifier'), r.get('name')) for r in found][:60]}, first {first}")
-
-    def plan(d: dict) -> str:
-        body = d.get("test_plan") or d
-        return str({k: (f"{len(v)} × {str(v[:2])[:200]}" if isinstance(v, list)
-                        else str(v)[:120]) for k, v in body.items() if k != "assignee"})
-
     def tests(d: dict) -> str:
         found = d.get("test_cases") or []
         seen: dict[str, int] = {}
@@ -715,21 +703,30 @@ def probe_plan() -> list[str]:
                  if k not in ("description", "steps", "preconditions", "assignee")}
         return f"{len(found)} tests, info {d.get('info')}, statuses {seen}, first {first}"
 
+    def some(d: dict) -> str:
+        found = d.get("test_plans") or d.get("sub_test_plans") or d.get("sub_plans") or []
+        return (f"keys {list(d)}, info {d.get('info')}, "
+                f"{[(p.get('identifier'), p.get('name'), str(p.get('test_runs_count'))) for p in found]}")
+
+    top = "/test-plans/TP-132"
     out = []
     for path, params, say in (
-            ("/test-plans/TP-132", {}, plan), ("/test-plans/TP-132/test-runs", {}, runs),
-            ("/test-plans/STP-435", {}, plan), ("/test-plans/STP-435/test-runs", {}, runs),
-            ("/test-plans", {"page_size": _PAGE_SIZE},
-             lambda d: str([(p.get("identifier"), p.get("name")) for p in d.get("test_plans") or []])),
-            ("/test-runs", {"page_size": _PAGE_SIZE}, runs),
-            ("/test-runs/TR-514", {"minify": "true"}, lambda d: plan(d.get("test_run") or d)),
-            ("/test-runs/TR-434/test-cases", {"page_size": _PAGE_SIZE}, tests),
-            ("/test-runs/TR-514/test-cases", {"page_size": _PAGE_SIZE}, tests),
-            ("/test-runs/TR-505/test-cases", {"page_size": _PAGE_SIZE, "minify": "true"}, tests)):
+            (top, {}, lambda d: f"links {d['test_plan'].get('links')} urls {d['test_plan'].get('urls')}"),
+            *((f"{top}/{tail}", {}, some) for tail in (
+                "sub-test-plans", "sub_test_plans", "sub-plans", "sub_plans", "test-plans",
+                "children", "subplans")),
+            ("/test-plans", {"parent_plan_id": "TP-132"}, some),
+            ("/test-plans", {"include_sub_plans": "true", "page_size": _PAGE_SIZE}, some),
+            ("/sub-test-plans", {}, some),
+            *((f"/test-plans/STP-{n}", {}, lambda d: str(
+                [d["test_plan"].get(k) for k in ("name", "parent_plan_id", "test_runs_count")]))
+              for n in (*range(427, 445),)),
+            ("/test-runs/TR-505/test-cases", {"page_size": _PAGE_SIZE}, tests),
+            ("/test-runs/TR-439/test-cases", {"page_size": _PAGE_SIZE}, tests)):
         try:
             # The page is public: no person's address on it.
             out.append(re.sub(r"[\w.+-]+@[\w.-]+", "(address)",
-                              f"{path}: {say(_get(root + path, params))}"))
+                              f"{path} {params}: {say(_get(root + path, params))}"))
         except (BrowserStackError, KeyError, TypeError, ValueError) as exc:
-            out.append(f"{path}: {type(exc).__name__} {exc}")
+            out.append(f"{path} {params}: {type(exc).__name__} {exc}")
     return out
