@@ -220,7 +220,7 @@ class TestWhatTheDateSays:
     def test_every_check_is_shown_once(self):
         from src.ui import data_quality as dq
         keys = [k for k, _t, _d in dq._AFFECTS_FIGURES + dq._HYGIENE]
-        assert len(keys) == len(set(keys)) == 12
+        assert len(keys) == len(set(keys)) == 8
 
     def test_every_run_downloads_under_its_own_name(self, monkeypatch):
         monkeypatch.setattr(bl.freshness, "stamp", lambda: 1_797_840_000.0)

@@ -681,13 +681,17 @@ def _render_coverage_section(
     backlog   = int((expanded["category"] == "backlog").sum())
     partial   = int((expanded["category"] == "partially_automated").sum())
     cov_pct   = (auto_rows / total * 100) if total else 0.0
+    of_plan = scope == "next_gen"
     c1.metric("Total", f"{total:,}",
-              help=f"Baseline rows: case × country × device — the same rows "
-                   f"the Backlog tab counts. {cases_total:,} unique cases.")
+              help=(f"Tests of plan {nextgen_bs.PLAN}, one per Business Unit — the same rows "
+                    if of_plan else "Baseline rows: case × country × device — the same rows ")
+              + f"the Backlog tab counts. {cases_total:,} unique cases.")
     c2.metric("Automated", f"{auto_rows:,}",
               help=f"{auto_unique:,} unique cases.")
     c3.metric("Backlog", f"{backlog:,}",
-              help=f"Not automated in ANY country or device — the same "
+              help="Neither Passed nor Not Applicable in the plan — the same figure as "
+                   "the Backlog tab." if of_plan else
+                   f"Not automated in ANY country or device — the same "
                    f"figure as the Backlog tab. A further {partial:,} rows "
                    f"belong to cases automated elsewhere (Partially "
                    f"Automated there).")
@@ -772,8 +776,9 @@ def _render_coverage_section(
                 width="large"),
             "total":        st.column_config.NumberColumn(
                 "Total", format="localized",
-                help="Baseline rows (case × country × device) in this area — "
-                     "the Backlog tab's basis."),
+                help=("Tests of the plan" if scope == "next_gen" else
+                      "Baseline rows (case × country × device)")
+                + " in this area — the Backlog tab's basis."),
             **{c: st.column_config.NumberColumn(c.removeprefix("dev_"), format="localized")
                for c in dev_cols},
             "automated":    st.column_config.NumberColumn(
@@ -909,7 +914,7 @@ def _nextgen_coverage(bu: str) -> None:
         st.error(f"BrowserStack's folders could not be read: {exc}")
         return
     if rows.empty:
-        st.info(f"No regression case of **{bu}** in Next Gen.")
+        st.info(f"No test of **{bu}** in plan {nextgen_bs.PLAN}.")
         return
     _view, depth_offset = _view_controls("next_gen", bu)
     expanded = rows.merge(cases[["case_id", "section_path"]], on="case_id", how="left")

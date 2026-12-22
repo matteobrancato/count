@@ -43,8 +43,7 @@ TEMPLATE = Path(__file__).with_name("static_export.html")
 
 # The scopes the app's switch offers that are counted from the TestRail
 # baseline, in the switch's order.  Not here: Martech (one plan on another
-# TestRail instance, no baseline) and the Next Gen beta (BrowserStack, figures
-# not agreed yet).
+# TestRail instance, no baseline).
 SCOPES = ("website", "mobile_app", "next_gen")
 
 # What `_stats` returns that the page shows, in the order each packed list
@@ -119,8 +118,11 @@ def _backlog_share(backlog: int, total: int) -> tuple[float, str] | None:
 
 def _run_entry(run: str, scope: str, by: str = bl.BY_BU) -> dict | None:
     """One run of one scope: the All-BU table, every BU's detail, the totals.
-    None when the run has no row in this scope (the app shows a notice).  *by* service
-    (Next Gen), a row is a service and its detail is cut by Business Unit."""
+    None when the run has no row in this scope (the app shows a notice).  Next Gen has no
+    countries: a Business Unit's detail is cut by service and, *by* service, a service's
+    by Business Unit."""
+    cut = ("country_label" if scope != "next_gen" else
+           "bu" if by == bl.BY_SERVICE else "service")
     summary, expanded_by_bu, auto_by_bu = (
         bl._nextgen_data(by_service=True) if by == bl.BY_SERVICE else bl._run_data(run, scope))
     if summary is None or summary.empty:
@@ -148,8 +150,7 @@ def _run_entry(run: str, scope: str, by: str = bl.BY_BU) -> dict | None:
                 raise ExportError(f"{bu} {run}: the summary and the detail disagree")
             entry["stats"] = _pack(s)
             entry["countries"], entry["devices"], entry["cells"] = _cells(
-                expanded.assign(country_label=expanded["bu"]) if by == bl.BY_SERVICE
-                else expanded, auto)
+                expanded.assign(country_label=expanded[cut]), auto)
             frames.append(expanded)
             autos.append(auto)
         st_ = dict(zip(FIELDS, entry["stats"]))
@@ -157,6 +158,7 @@ def _run_entry(run: str, scope: str, by: str = bl.BY_BU) -> dict | None:
         entry["cov_color"] = coverage_health(headline)[1]
         entry["cov_ink"] = health_ink(entry["cov_color"])
         entry["real_ink"] = health_ink(coverage_health(st_["cov_total"])[1])
+        entry["doable_ink"] = health_ink(coverage_health(st_["cov_automatable"])[1])
         share = _backlog_share(st_["backlog"], st_["total"])
         if share:
             entry["backlog_share"], entry["backlog_color"] = share
@@ -166,7 +168,8 @@ def _run_entry(run: str, scope: str, by: str = bl.BY_BU) -> dict | None:
     total = bl._stats(pd.concat(frames, ignore_index=True),
                       pd.concat(autos, ignore_index=True))
     return {"run": run, "by": by, "rows": rows, "total": _pack(total),
-            "bus": sum(1 for r in rows if r["stats"][0])}
+            "cut": {"bu": "Business Unit", "service": "Service"}.get(cut, "Country"),
+            "bus": sum(1 for r in rows if r["stats"][0] and r["bu"] != nextgen_bs.NO_BU)}
 
 
 def build_snapshot(now: datetime | None = None,
@@ -193,6 +196,7 @@ def build_snapshot(now: datetime | None = None,
             runs.append(_run_entry(bl.RUN_BIG, scope, bl.BY_SERVICE) or {})
             for entry in runs:                # one run, two tables: named after the rows
                 entry["run"] = f"By {entry['by']}"
+                entry["notes"] = [n.replace("`", "") for n in bl._nextgen_notes()]
         if runs:
             scopes.append({"scope": bl._SCOPE_DISPLAY.get(scope, "Website"),
                            "runs": runs})

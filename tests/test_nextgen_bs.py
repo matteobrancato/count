@@ -1,9 +1,10 @@
-"""Next Gen, read from BrowserStack and counted like the Website.
+"""Next Gen, counted from test plan TP-132 in BrowserStack.
 
 What is tested is what would make it dangerous: that it can only READ, that a reply
-it does not understand is an error and never a table of zeros, that no case is
-dropped without being listed, and that its figures go through the Backlog's own
-table, window and downloads instead of a second version of them."""
+it does not understand is an error and never a table of zeros or a smaller total, that
+what is not counted is named, that a plan its cases contradict is said to be, and that
+its figures go through the Backlog's own table, window and downloads instead of a second
+version of them."""
 from __future__ import annotations
 
 import inspect
@@ -21,22 +22,17 @@ from src.ui import global_filter as gf
 
 
 def _raw(ident="C1", *, status="Automated", type_="API", prio="High",
-         tags=("big_regr_desktop",), applies=(), covered=(), **fields):
+         tags=("big_regr_desktop",), applies=(), folder=7, **fields):
     """A test case as the documented API returns it."""
     cf = [{"name": "Automation Status", "value": status},
-          {"name": "multi_countries", "value": list(applies)},
-          {"name": "Java Country Coverage", "value": list(covered)}]
+          {"name": "multi_countries", "value": list(applies)}]
     cf += [{"name": k.replace("_", " "), "value": v} for k, v in fields.items()]
-    return {"identifier": ident, "title": f"Title {ident}", "folder_id": 7, "case_type": type_,
+    return {"identifier": ident, "title": f"Title {ident}", "folder_id": folder, "case_type": type_,
             "priority": prio, "tags": list(tags), "custom_fields": cf, "steps": ["heavy"]}
 
 
 def _case(*args, **kw) -> ng.Case:
     return ng.parse(_raw(*args, **kw))
-
-
-def _cats(rows):
-    return {(r.case_id, r.country_label): r.category for r in rows.itertuples()}
 
 
 class _Resp:
@@ -61,6 +57,37 @@ def _page(cases, *, count=None, nxt=None):
                   "info": {"count": len(cases) if count is None else count, "next": nxt}})
 
 
+# ── a plan ───────────────────────────────────────────────────────────────────
+# The six services, each with a run; the plan's own spelling of the names.
+PLANS = {"STP-435": "AQA: Store service MVP1", "STP-437": "AQA: Store Service MVP2",
+         "STP-434": "AQA: Address lookup", "STP-436": "AQA: Shopping List",
+         "STP-438": "AQA: Waiting Room", "STP-431": "AQA: Form management",
+         "STP-433": "AQA: CIAM"}
+
+
+def _plan(*runs) -> dict:
+    """What `_fetch_plan` keeps, from (sub-plan, what the run's name adds, {case:
+    result}); each case is in folder 7 unless written "C1@8"."""
+    out = {"plans": dict(PLANS), "runs": {}, "tests": [], "read_at": 1_797_840_000.0}
+    for n, (plan, tail, results) in enumerate(runs, 1):
+        run = f"TR-{n}"
+        out["runs"][run] = (f"{PLANS[plan]} {tail}".strip(), f"{ng.BASE_URL}/projects/1/{n}")
+        for case, result in results.items():
+            ident, _, folder = case.partition("@")
+            out["tests"].append({"plan": plan, "run": run, "case_id": ident,
+                                 "title": f"Title {ident}", "result": result, "type": "api",
+                                 "priority": "High", "folder_id": int(folder or 7)})
+    return out
+
+
+def _full(*runs) -> dict:
+    """*runs*, and one automated Drogas test in each service they leave out: the plan is
+    refused when a service has none."""
+    there = {plan for plan, _t, _r in runs}
+    return _plan(*runs, *((plan, "DRG", {f"F{i}": "passed"})
+                          for i, plan in enumerate(ng.SERVICES) if plan not in there))
+
+
 @pytest.fixture
 def api(monkeypatch):
     """Answers for `requests.get`, in order; records what was asked."""
@@ -77,7 +104,7 @@ def api(monkeypatch):
                                                      "BROWSERSTACK_ACCESS_KEY": "s3cr3t"})
     monkeypatch.setattr(ng.requests, "get", get)
     monkeypatch.setattr(ng.time, "sleep", lambda _s: None)
-    caches = (ng._fetch_raw, ng._fetch_folders, ng.rows_by_bu, ng.rows_by_service)
+    caches = (ng._fetch_raw, ng._fetch_folders, ng._fetch_plan)
     for cache in caches:
         cache.clear()
     yield types.SimpleNamespace(asked=asked, answers=answers)
@@ -87,17 +114,16 @@ def api(monkeypatch):
 
 @pytest.fixture
 def project(monkeypatch):
-    """Next Gen made of the given cases, in the folders each names."""
-    def install(cases, paths=None):
+    """Next Gen made of the given plan, its cases, and the folders they are in."""
+    def install(plan, cases=(), paths=None):
+        monkeypatch.setattr(ng, "_fetch_plan", lambda: plan)
         monkeypatch.setattr(ng, "load", lambda: (list(cases), 1_797_840_000.0))
         monkeypatch.setattr(ng, "folder_paths", lambda: paths or {7: "Baseline > Stock"})
         monkeypatch.setattr(ng, "configured", lambda: True)
-        ng.rows_by_bu.clear()
-        ng.rows_by_service.clear()
         bl._build_tile_evidence.clear()
         data_quality._scan.clear()
     yield install
-    for cache in (ng.rows_by_bu, ng.rows_by_service, bl._build_tile_evidence, data_quality._scan):
+    for cache in (bl._build_tile_evidence, data_quality._scan):
         cache.clear()
 
 
@@ -150,7 +176,7 @@ class TestTheKeysInTheSecrets:
 # ── reading ──────────────────────────────────────────────────────────────────
 class TestReading:
     def test_every_page_is_read_and_a_case_is_counted_once(self, api):
-        api.answers += [_page([_raw("C1", applies=["WTR"], covered=["WTR"]), _raw("C2")],
+        api.answers += [_page([_raw("C1", applies=["WTR"]), _raw("C2")],
                               count=3, nxt=2),
                         _page([_raw("C2"), _raw("C3")], count=3)]
         cases, read_at = ng.load()
@@ -159,13 +185,13 @@ class TestReading:
         assert api.asked[0][0].endswith("/api/v2/projects/PR-182/test-cases")
 
     def test_a_partial_list_is_an_error(self, api):
-        api.answers.append(_page([_raw("C1", applies=["WTR"], covered=["WTR"])], count=2587))
+        api.answers.append(_page([_raw("C1", applies=["WTR"])], count=2587))
         with pytest.raises(ng.BrowserStackError, match="Only 1 of the 2,587"):
             ng.load()
 
     def test_a_rate_limit_is_waited_out(self, api):
         api.answers += [_Resp(status=429, headers={"Retry-After": "2"}),
-                        _page([_raw("C1", applies=["WTR"], covered=["WTR"])])]
+                        _page([_raw("C1", applies=["WTR"])])]
         assert len(ng.load()[0]) == 1
 
     def test_an_unreachable_server_is_an_error(self, api):
@@ -182,12 +208,10 @@ class TestReading:
         ({"status": None}, "Automation Status"),
         ({"status": "8992766"}, "an Automated status"),       # an option id, not its name
         ({"applies": ()}, "multi_countries"),
-        ({"covered": ()}, "Java Country Coverage"),
         ({"tags": ()}, "big_regr"),
-        ({"type_": "Regression"}, "API case type"),
     ])
     def test_a_reply_without_a_counted_field_is_refused(self, api, broken, said):
-        api.answers.append(_page([_raw(**{"applies": ["WTR"], "covered": ["WTR"], **broken})]))
+        api.answers.append(_page([_raw(**{"applies": ["WTR"], **broken})]))
         with pytest.raises(ng.BrowserStackError, match=said):
             ng.load()
 
@@ -221,8 +245,8 @@ class TestParsing:
         assert ng._tokens(raw) == ()
 
     def test_the_two_spellings_of_a_country_are_one(self):
-        case = _case(applies=["TPS UK", "IPXL NL"], covered=["TPSUK", "IPXL  nl"])
-        assert case.applies == case.covered
+        assert _case(applies=["TPS UK", "IPXL NL"]).applies == _case(
+            applies=["TPSUK", "IPXL  nl"]).applies
 
     def test_the_built_in_status_is_not_the_one_read(self):
         """BrowserStack's own field calls "Automated UAT" not automated."""
@@ -253,93 +277,216 @@ class TestFolders:
             ng.folder_paths()
 
 
+# ── reading the plan ─────────────────────────────────────────────────────────
+class _Server:
+    """BrowserStack's answers about a plan, by path; the runs are read in parallel, so
+    they cannot be a list of answers in order."""
+
+    def __init__(self, plan, *, page=300):
+        self.plan, self.page, self.asked, self.counts = plan, page, [], {}
+
+    def get(self, url, params=None, **_kw):
+        self.asked.append(url)
+        tail = url.split("/projects/PR-182/")[1]
+        p, key = self.plan, tail.rsplit("/", 1)[1]
+        if tail == "test-plans/TP-132/sub-test-plans":
+            key, items = "sub_test_plans", [{"identifier": i, "name": n}
+                                            for i, n in p["plans"].items()]
+        elif tail.startswith("test-plans/"):
+            key, mine = "test_runs", tail.split("/")[1]
+            ids = list(dict.fromkeys(t["run"] for t in p["tests"] if t["plan"] == mine))
+            items = [{"identifier": r, "name": p["runs"][r][0],
+                      "urls": {"self": p["runs"][r][1]}} for r in ids]
+        else:
+            key, mine = "test_cases", tail.split("/")[1]
+            items = [{"identifier": t["case_id"], "name": t["title"], "case_type": t["type"],
+                      "priority": t["priority"], "latest_status": t["result"],
+                      "folder_path": [1, t["folder_id"]]}
+                     for t in p["tests"] if t["run"] == mine]
+        n = (params or {}).get("p") or 1
+        shown = items[(n - 1) * self.page:n * self.page]
+        return _Resp({"success": True, key: shown, "info": {
+            "count": self.counts.get(tail, len(items)),
+            "next": n + 1 if n * self.page < len(items) else None}})
+
+
+@pytest.fixture
+def server(api, monkeypatch):
+    def install(plan, **kw):
+        made = _Server(plan, **kw)
+        monkeypatch.setattr(ng.requests, "get", made.get)
+        ng._fetch_plan.clear()
+        return made
+    return install
+
+
+class TestReadingThePlan:
+    def test_every_run_of_every_sub_plan_is_read(self, server):
+        plan = _full(("STP-436", "DRG", {"C1": "passed", "C2": "untested", "C3": "blocked"}),
+                     ("STP-436", "WTR", {"C1": "Passed (stubbed)"}),
+                     ("STP-433", "", {"C9": "passed"}))
+        server(plan, page=2)
+        got = ng._fetch_plan()
+        assert {k: got[k] for k in ("plans", "runs")} == {k: plan[k] for k in ("plans", "runs")}
+        assert sorted(got["tests"], key=str) == sorted(plan["tests"], key=str)
+
+    def test_a_run_read_in_part_is_an_error(self, server):
+        made = server(_full(("STP-436", "DRG", {"C1": "passed", "C2": "untested"})))
+        made.counts["test-runs/TR-1/test-cases"] = 45
+        with pytest.raises(ng.BrowserStackError, match="Only 2 of the 45"):
+            ng._fetch_plan()
+
+    def test_a_missing_service_is_an_error_not_a_lower_total(self, server):
+        plan = _full()
+        plan["tests"] = [t for t in plan["tests"] if t["plan"] != "STP-438"]
+        server(plan)
+        with pytest.raises(ng.BrowserStackError, match=r"Waiting Room \(STP-438\)"):
+            ng._fetch_plan()
+
+    def test_results_renamed_are_an_error_not_a_zero(self, server):
+        plan = _full()
+        for t in plan["tests"]:
+            t["result"] = "8992766"                       # an option's id, not its name
+        server(plan)
+        with pytest.raises(ng.BrowserStackError, match="No test of plan TP-132 has passed"):
+            ng._fetch_plan()
+
+    def test_only_browserstacks_own_address_is_a_link(self):
+        ours = f"{ng.BASE_URL}/projects/4381624/test-runs/86887449"
+        assert ng._address({"urls": {"self": ours}}) == ours
+        assert ng._address({"urls": {"self": "https://elsewhere.example/projects/1"}}) == ""
+        assert ng._address({}) == ""
+
+
 # ── the figures ──────────────────────────────────────────────────────────────
-class TestTheWebsitesRule:
-    def test_one_row_per_country_automated_here_or_elsewhere(self):
-        rows = ng.baseline_rows([_case(applies=["WTR", "LV"], covered=["WTR"])])
-        assert _cats(rows) == {("C1", "TR"): "automated", ("C1", "LV"): "partially_automated"}
+# The plan of 2026-12-22, whose totals were checked by hand against BrowserStack's own
+# charts: (sub-plan, run, automated, still to do, Not Applicable).  How Form Management's
+# last two columns split between its runs, and that of the runs of no Business Unit here between theirs, is made up.
+READ = [("STP-435", "DRG", 46, 0, 25), ("STP-435", "IPXL BE", 49, 0, 22),
+        ("STP-435", "XYZ FR", 362, 1, 0),
+        ("STP-437", "WTR", 14, 0, 0), ("STP-437", "IPXL", 14, 0, 0), ("STP-437", "DRG", 12, 2, 0),
+        ("STP-437", "XYZ CZ", 98, 0, 0),
+        ("STP-434", "WTR", 14, 0, 0), ("STP-434", "SV", 14, 0, 0), ("STP-434", "SD", 14, 0, 0),
+        ("STP-436", "DRG", 41, 0, 11), ("STP-436", "WTR", 41, 0, 11),
+        ("STP-436", "IPXL", 39, 0, 13), ("STP-436", "TPS", 38, 0, 14),
+        ("STP-438", "", 10, 0, 0),
+        ("STP-431", "WTR", 52, 4, 17), ("STP-431", "TP", 55, 4, 14), ("STP-431", "TPS", 52, 4, 17),
+        ("STP-431", "KV", 56, 4, 13), ("STP-431", "DRG", 53, 5, 15), ("STP-431", "IPXL", 57, 4, 12),
+        ("STP-433", "", 20, 1, 0)]
 
-    @pytest.mark.parametrize("status, category", [
-        ("Not automated", "backlog"), ("Ready to be automated", "backlog"), ("Blocked", "backlog"),
-        ("In progress", "in_progress"), ("To be updated", "to_be_updated"),
-        ("Automation not applicable", "not_applicable"), (None, "unknown")])
-    def test_the_status_decides_the_rest(self, status, category):
-        rows = ng.baseline_rows([_case(applies=["WTR"], status=status)])
-        assert list(rows["category"]) == [category]
-        assert category in bl._CATEGORY_LABELS               # the Backlog's own word for it
 
-    def test_the_case_type_changes_nothing(self):
-        """The old scope counted API cases only: 41 automated ones read as partial."""
-        rows = ng.baseline_rows([_case(type_="Regression", applies=["WTR"], covered=["WTR"])])
-        assert list(rows["category"]) == ["automated"]
+def _as_read() -> dict:
+    return _plan(*((plan, tail, {f"C{i}": "passed" if i < done else
+                                 "untested" if i < done + todo else "Not Applicable"
+                                 for i in range(done + todo + na)})
+                   for plan, tail, done, todo, na in READ))
 
-    def test_a_country_not_automated_yet_is_in_the_denominator(self):
-        """The old scope took the countries from where a case was already automated."""
-        rows = ng.baseline_rows([_case(applies=["WTR"], status="Not automated")])
-        assert len(rows) == 1
 
-    def test_a_country_automated_but_not_ticked_still_counts(self):
-        rows = ng.baseline_rows([_case(applies=["LV"], covered=["LV", "LT"])])
-        assert _cats(rows) == {("C1", "LV"): "automated", ("C1", "LT"): "automated"}
+class TestTheRule:
+    @pytest.mark.parametrize("result, category", [
+        ("passed", "automated"), ("Passed (stubbed)", "automated"),
+        ("Passed with issue", "automated"), ("passed_with_issue", "automated"),
+        ("Not Applicable", "not_applicable"), ("not_applicable", "not_applicable"),
+        ("untested", "backlog"), ("blocked", "backlog"), ("No-Run", "backlog"),
+        ("failed", "backlog"), ("in_progress", "backlog"), ("Something new", "backlog"),
+        ("", "backlog"), (None, "backlog")])
+    def test_the_result_decides(self, result, category):
+        assert ng.category_of(result) == category
 
-    def test_two_codes_of_one_country_are_one_row(self):
-        """Latvia's second locale, as on the Website."""
-        rows = ng.baseline_rows([_case(applies=["LV", "RU"], covered=["RU"])])
-        assert _cats(rows) == {("C1", "LV"): "automated"}
+    @pytest.mark.parametrize("run, plan, bu", [
+        ("AQA: Shopping List DRG", "AQA: Shopping List", "Drogas"),
+        ("AQA: Store service MVP1 IPXL BE", "AQA: Store service MVP1", "ICI Paris XL"),
+        ("aqa:  store Service mvp2 WTR", "AQA: Store Service MVP2", "Watsons Turkey"),
+        ("AQA: Form management TP", "AQA: Form management", "Trekpleister"),
+        ("AQA: Form management TPS", "AQA: Form management", "The Perfume Shop"),
+        ("AQA: Waiting Room", "AQA: Waiting Room", ng.NO_BU),
+        ("AQA: Shopping List XYZ", "AQA: Shopping List", ""),
+        ("AQA: Another name DRG", "AQA: Shopping List", "")])
+    def test_the_run_says_the_business_unit(self, run, plan, bu):
+        """One it does not recognise is of none, never of the wrong one."""
+        assert ng.bu_of_run(run, plan) == bu
 
-    def test_superdrug_and_savers_are_two_bus_of_one_country(self):
-        rows = ng.baseline_rows([_case(applies=["SD", "SV"], covered=["SD"])])
-        assert dict(zip(rows["bu"], rows["category"])) == {
-            "Superdrug": "automated", "Savers": "partially_automated"}
-        assert set(rows["country_label"]) == {"GB"}
+    def test_the_bus_are_the_dashboards_own(self):
+        assert set(ng.KNOWN_BUS) == set(ng._BU_OF_TOKEN.values()) <= set(gf._BU_ORDER)
 
-    def test_every_token_of_a_bu_has_a_country(self):
-        assert set(ng._BU_OF_TOKEN) <= set(ng._ISO)
-
-    def test_deprecated_and_untagged_cases_are_out(self):
-        assert ng.baseline_rows([_case(applies=["WTR"], Deprecated=True),
-                                 _case(applies=["WTR"], tags=())]).empty
-
-    def test_a_country_of_no_bu_here_is_no_row(self):
-        rows = ng.baseline_rows([_case(applies=["KVN", "XYZ"], covered=["XYZ"])])
-        assert rows["bu"].tolist() == ["Kruidvat"]
-
-    def test_a_case_of_no_bu_here_is_set_aside_and_never_a_gap(self):
-        """It states its countries: it is not a case somebody forgot to fill in."""
-        away = _case(applies=["XYZ"], covered=["XYZ"])
-        assert ng.elsewhere(away)
-        assert not ng.elsewhere(_case(applies=["KVN", "XYZ"]))
-        assert not ng.elsewhere(_case(applies=[], covered=[]))       # no country: a gap
+    def test_it_gives_the_figures_counted_by_hand(self, project):
+        project(_as_read())
+        by_service = bl._nextgen_data(by_service=True)[0].set_index("BU")
+        cols = ["Total", "Automated", "Backlog", "Not Applicable"]
+        assert {k: tuple(v) for k, v in by_service[cols].T.items()} == {
+            "Store Service MVP1": (142, 95, 0, 47), "Store Service MVP2": (42, 40, 2, 0),
+            "Address Lookup": (42, 42, 0, 0), "Shopping List": (208, 159, 0, 49),
+            "Waiting Room": (10, 10, 0, 0), "Form Management": (438, 325, 25, 88)}
+        by_bu = bl._nextgen_data()[0]
+        for table in (by_service, by_bu):
+            assert tuple(table[cols].sum()) == (882, 671, 27, 184)
+        assert by_bu["BU"].tolist() == [
+            b for b in gf.bus_for_scope("next_gen") if b != "Watsons Ukraine"]
 
 
 class TestNothingIsLeftOutInSilence:
-    CASES = [_case("TC-1", status=None, tags=()),
-             _case("C2", applies=(), status="Not automated"),
-             _case("C3", applies=["WTR"], covered=()),
-             ng.parse({**_raw("C4", tags=()), "custom_fields": [
-                 {"name": "Big No-Regression", "value": True}]}),
-             _case("C5", applies=["WTR"], status=None),
-             _case("C7", applies=(), status="Automation not applicable")]
+    def test_what_the_plan_holds_and_is_not_counted_is_named(self, project):
+        project(_as_read())
+        assert ng.not_counted() == ({"CIAM": 21}, 461, 2)
+        notes = " ".join(bl._nextgen_notes())
+        assert ("In TP-132 but not counted here: CIAM (21 tests); 461 tests in 2 runs of no "
+                "Business Unit on this dashboard.") in notes
 
-    def test_each_gap_is_listed_under_its_reason(self):
-        gaps = ng.to_complete(self.CASES)
-        assert {k: [c.ident for c in found] for k, found in gaps.items()} == {
-            "no_country": ["C2"], "na_no_country": ["C7"], "no_coverage": ["C3"], "no_tag": ["C4"],
-            "no_verdict": ["C5"], "no_status": ["TC-1"]}
+    def test_every_test_is_counted_or_named(self, project):
+        plan = _as_read()
+        project(plan)
+        others, away, _runs = ng.not_counted()
+        assert len(ng.counted()) + sum(others.values()) + away == len(plan["tests"])
 
-    def test_a_regression_case_is_either_counted_or_listed(self):
-        cases = [_case("C1", applies=["WTR"]), _case("C2", applies=())]
-        counted = set(ng.baseline_rows(cases)["case_id"])
-        listed = {c.ident for found in ng.to_complete(cases).values() for c in found}
-        assert counted | listed == {"C1", "C2"}
+    def test_a_result_nobody_has_explained_is_named(self, project):
+        project(_full(("STP-436", "DRG", {"C1": "Signed off", "C2": "blocked"})))
+        assert ng.new_results() == ["Signed off"]
+        assert "with the result Signed off." in " ".join(bl._nextgen_notes())
 
-    def test_the_utility_bar_counts_those_that_change_a_figure(self, project):
-        project([*self.CASES, _case("C6", applies=["XYZ"])])
-        assert data_quality.finding_count("next_gen") == 3                  # C2, C3, C5
-        data = data_quality._scan("next_gen")
-        assert data["elsewhere"]["cases"].tolist() == [1]
+    def _contradicted(self, project):
+        project(_full(("STP-436", "DRG", {"C1": "passed", "C2": "untested", "C3": "passed",
+                                          "C4": "Not Applicable"}),
+                      ("STP-436", "WTR", {"C1": "Passed with issue"})),
+                [_case("C1", status="Not automated"), _case("C2"), _case("C3"),
+                 _case("C4", status="Not automated"),
+                 _case("C5", status="Not automated"),               # the plan leaves it out
+                 _case("C6", status="Automation not applicable"),   # nothing to automate
+                 _case("C7", tags=()), _case("C8", applies=["XYZ"]), _case("C9", folder=9)],
+                {7: "Baseline > NextGen Shopping List", 9: "Baseline > Elsewhere"})
+
+    def test_a_case_that_contradicts_the_plan_is_listed(self, project):
+        self._contradicted(project)
+        found = data_quality._scan("next_gen")["ng_disagree"]
+        assert found[["case", "result in the plan", "status of the case", "runs"]].values.tolist() \
+            == [["C1", "Passed with issue", "Not automated", "Watsons Turkey"],
+                ["C1", "passed", "Not automated", "Drogas"],
+                ["C2", "untested", "Automated", "Drogas"]]
+        assert data_quality.finding_count("next_gen") == 3
+
+    def test_the_page_says_how_many_automated_ones_the_case_does_not_back(self, project):
+        self._contradicted(project)
+        assert bl._unconfirmed_note().startswith("2 tests count as automated because the plan")
+        assert bl._unconfirmed_note("Drogas").startswith("1 test counts as automated")
+        assert bl._unconfirmed_note("Waiting Room") == ""
+
+    def test_a_regression_case_the_plan_leaves_out_is_listed(self, project):
+        self._contradicted(project)
+        found = data_quality._scan("next_gen")["ng_outside"]
+        assert found[["case", "service"]].values.tolist() == [["C5", "Shopping List"]]
+
+    def test_every_finding_has_a_title(self, project):
+        self._contradicted(project)
         shown = {k for k, _t, _d in data_quality._AFFECTS_FIGURES + data_quality._HYGIENE}
-        assert set(data) - {"elsewhere"} <= shown                # no finding without a title
+        assert set(data_quality._scan("next_gen")) <= shown
+
+    def test_without_the_cases_the_figures_stand_and_the_page_says_so(self, project, monkeypatch):
+        project(_as_read())
+
+        def down():
+            raise ng.BrowserStackError("HTTP 500")
+        monkeypatch.setattr(ng, "load", down)
+        assert bl._nextgen_data()[0]["Total"].sum() == 882
+        assert "could not be checked" in bl._unconfirmed_note()
 
     def test_the_link_opens_the_case(self):
         assert ng.case_url(_case("C42")).endswith("/projects/4381624/folder/7/test-cases?q=C42")
@@ -347,14 +494,9 @@ class TestNothingIsLeftOutInSilence:
 
 # ── one table, one window, one download ──────────────────────────────────────
 class TestItGoesThroughTheBacklogs:
-    CASES = [_case("C1", applies=["KVN", "WTR", "SD"], covered=["KVN"]),
-             _case("C2", applies=["KVBE", "WTR"], status="Blocked"),
-             _case("C3", applies=["WTR"], covered=["WTR"])]
-
     def test_the_summary_has_the_backlogs_columns_and_adds_up(self, project):
-        project(self.CASES)
+        project(_as_read())
         summary, by_bu, _auto = bl._run_data(bl.RUN_BIG, "next_gen")
-        assert summary["BU"].tolist() == ["Kruidvat", "Superdrug", "Watsons Turkey"]
         assert set(summary["Scope"]) == {"Next Gen"}
         cats = ["Automated", "Backlog", "In Progress", "Partially Automated", "To be Updated",
                 "Not Applicable", "Unknown"]
@@ -363,13 +505,14 @@ class TestItGoesThroughTheBacklogs:
         assert set(by_bu) == {(b, "next_gen") for b in summary["BU"]}
 
     def test_the_total_is_the_rows_not_an_average_of_percentages(self, project):
-        project(self.CASES)
+        project(_as_read())
         _summary, by_bu, _auto = bl._run_data(bl.RUN_BIG, "next_gen")
         total = bl._total_row(by_bu, "next_gen")
-        assert (total["Total"], total["Automated"], total["Coverage %"]) == (6, 2, 33.3)
+        assert (total["Total"], total["Automated"], total["Coverage %"],
+                total["Coverage vs Automatable %"]) == (882, 671, 76.1, 96.1)
 
     def test_the_total_row_opens_nothing(self, project):
-        project(self.CASES)
+        project(_as_read())
         summary, by_bu, _auto = bl._run_data(bl.RUN_BIG, "next_gen")
         out = bl._summary_table_html(summary, ["Total", "Automated", "Backlog"], clickable=True,
                                      total=bl._total_row(by_bu, "next_gen"))
@@ -378,61 +521,92 @@ class TestItGoesThroughTheBacklogs:
         assert "data-bu" not in last and "<button" not in last
         assert out.count("data-bu") == 2 * len(summary)
 
+    def test_a_finished_service_does_not_read_as_work_to_do(self, project):
+        """Two thirds automated, one third Not Applicable: nothing is left."""
+        project(_as_read())
+        table = bl._summary_table_html(bl._nextgen_data(by_service=True)[0],
+                                       ["Total", "Automated", "Backlog", "Not Applicable"],
+                                       by="Service")
+        assert '<th class="l">Service</th>' in table
+        row = table[table.index("Store Service MVP1"):table.index("Store Service MVP2")]
+        assert "66.9%" in row and "excl. Not Applicable" in row and "100.0%" in row
+        row = table[table.index("Waiting Room"):table.index("Form Management")]
+        assert "excl. Not Applicable" not in row           # the same figure twice
+
     def test_every_tile_downloads_its_own_rows(self, project):
-        project(self.CASES)
-        _summary, by_bu, _auto = bl._run_data(bl.RUN_BIG, "next_gen")
+        project(_as_read())
+        for by_service, names in ((False, ("Drogas", ng.NO_BU)), (True, ("Form Management",))):
+            frames = bl._nextgen_data(by_service=by_service)[1]
+            for name in names:
+                ev = bl._tile_evidence(name, "next_gen")
+                s = bl._stats(frames[(name, "next_gen")], ng.pd.DataFrame())
+                for cat, _label in bl._EXPORT_CATEGORIES:
+                    assert len(bl._rows_for_category(ev, cat)) == s[cat], (name, cat)
+
+    def test_a_row_says_what_decided_it(self, project):
+        project(_full(("STP-436", "WTR", {"C1": "Passed (stubbed)"})),
+                [_case("C1", status="Not automated")])
         ev = bl._tile_evidence("Watsons Turkey", "next_gen")
-        s = bl._stats(by_bu[("Watsons Turkey", "next_gen")], ng.pd.DataFrame())
-        for cat, _label in bl._EXPORT_CATEGORIES:
-            assert len(bl._rows_for_category(ev, cat)) == s[cat], cat
-        row = ev[ev["Case ID"] == "C1"].iloc[0]
-        assert (row["Category"], row["Area"]) == ("Partially Automated", "Baseline > Stock")
-        assert row["multi_countries"] == "WTR"                       # this BU's countries only
-        assert row["BrowserStack Link"].endswith("?q=C1")
+        row = ev.iloc[0]
+        assert len(ev) == 1 and row["Category"] == "Automated"
+        assert (row["Business Unit"], row["Service"], row["Result in the plan"], row["Run name"],
+                row["Automation Status of the case"], row["Area"]) == (
+            "Watsons Turkey", "Shopping List", "Passed (stubbed)", "AQA: Shopping List WTR",
+            "Not automated", "Baseline > Stock")
+        assert row["BrowserStack Link"] == f"{ng.BASE_URL}/projects/1/1"
 
     def test_the_download_says_how_to_find_the_rows_in_browserstack(self, project):
         import io
-        project(self.CASES)
-        ev = bl._tile_evidence("Watsons Turkey", "next_gen")
+        project(_as_read())
+        ev = bl._tile_evidence("Drogas", "next_gen")
         book = ng.pd.read_excel(io.BytesIO(
-            bl._csv_writer(ev, "automated", "Watsons Turkey", "next_gen")()), sheet_name=None)
-        assert list(book) == ["Rows", "BrowserStack filters"]
-        recipe = dict(zip(book["BrowserStack filters"]["Field"],
-                          book["BrowserStack filters"]["Filter"]))
-        assert recipe["EXPECTED"] == "1 rows over 1 cases"
-        assert "Automated UAT" in recipe["Automation Status (the custom field)"]
+            bl._csv_writer(ev, "automated", "Drogas", "next_gen")()), sheet_name=None)
+        assert list(book) == ["Rows", "In BrowserStack"]
+        recipe = dict(zip(book["In BrowserStack"]["Field"], book["In BrowserStack"]["Filter"]))
+        assert recipe["EXPECTED"].startswith(f"{46 + 12 + 41 + 53} tests over")
+        assert recipe["Test plan"] == "TP-132"
+        assert sum(str(k).startswith("Run TR-") for k in recipe) == 4
+        assert recipe["Result of the test in the run"].startswith("Passed, Passed (stubbed)")
 
-    def test_the_pivot_offers_no_choice_when_there_is_one_way_to_cut(self, monkeypatch):
+    def test_the_pivot_cuts_a_bu_by_service_and_a_service_by_bu(self, project, monkeypatch):
+        project(_as_read())
         seen = []
         monkeypatch.setattr(bl, "st", types.SimpleNamespace(
             dataframe=lambda pv, **k: seen.append(pv), error=pytest.fail))
         monkeypatch.setattr(bl, "section_title", lambda *a, **k: None)
-        rows = ng.baseline_rows(self.CASES).drop(columns="bu")          # as a BU's window has it
-        bl._baseline_pivot(rows, "k")
+        bl._baseline_pivot(ng.rows_of("Superdrug"), "k")
+        bl._baseline_pivot(ng.rows_of("Address Lookup"), "k")
+        assert [pv.index.name for pv in seen] == ["Service", "Business Unit"]
         assert "Total" in seen[0].index and "Automated" in seen[0].columns
 
     def test_the_areas_count_the_same_rows(self, project):
-        project([_case("C1", applies=["WTR"], covered=["WTR"]),
-                 ng.parse({**_raw("C2", applies=["WTR"], status="Blocked"), "folder_id": 8})],
-                {7: "[eLab] Baseline > Stock", 8: "[eLab] Baseline > Forms"})
-        rows, cases = ng.rows_by_bu()["Watsons Turkey"], ng.area_frame("Watsons Turkey")
+        project(_full(("STP-436", "WTR", {"C1": "passed", "C2@8": "untested"}),
+                      ("STP-438", "", {"C3@9": "passed"})),
+                paths={7: "[eLab] Baseline > Shopping > List > Read",
+                       8: "[eLab] Baseline > Shopping > List > Write",
+                       9: "[eLab] Baseline > Waiting"})
+        rows, cases = ng.rows_of("Watsons Turkey"), ng.area_frame("Watsons Turkey")
+        assert cases["section_path"].tolist() == ["Shopping List > Read", "Shopping List > Write"]
         expanded = rows.merge(cases[["case_id", "section_path"]], on="case_id")
         auto = expanded[expanded["category"] == "automated"]
-        table, chain = coverage_tab._coverage_table(cases, auto, set(auto["case_id"]),
-                                                    expanded=expanded)
-        assert chain == []                                # the service is the first level
-        got = table.set_index("section")
-        assert got["total"].to_dict() == {"Stock": 1, "Forms": 1}
-        assert got["coverage_pct"].to_dict() == {"Stock": 100.0, "Forms": 0.0}
-        assert got.loc["Stock", "section_url"].endswith("/folder/7/test-cases")
+        table, _chain = coverage_tab._coverage_table(cases, auto, set(auto["case_id"]),
+                                                     expanded=expanded)
+        assert (table["total"].sum(), table["automated"].sum()) == (2, 1)
+        assert ng.area_frame("Waiting Room")["section_path"].tolist() == ["Waiting Room"]
 
-    def test_the_static_export_reads_it_too(self, project):
+    def test_the_static_export_has_both_tables(self, project):
         from src import static_export as se
-        project(self.CASES)
-        entry = se._run_entry(bl.RUN_BIG, "next_gen")
-        stats = dict(zip(se.FIELDS, entry["total"]))
-        assert (stats["total"], stats["automated"]) == (6, 2)
-        assert [r["bu"] for r in entry["rows"]] == ["Kruidvat", "Superdrug", "Watsons Turkey"]
+        project(_as_read())
+        bus, services = (se._run_entry(bl.RUN_BIG, "next_gen", by)
+                         for by in (bl.BY_BU, bl.BY_SERVICE))
+        stats = dict(zip(se.FIELDS, bus["total"]))
+        assert bus["total"] == services["total"]
+        assert (stats["total"], stats["automated"], stats["backlog"]) == (882, 671, 27)
+        assert (bus["cut"], services["cut"]) == ("Service", "Business Unit")
+        assert (bus["bus"], services["bus"]) == (8, 6)          # "Not split by BU" is no BU
+        drogas = next(r for r in bus["rows"] if r["bu"] == "Drogas")
+        assert [c[0] for c in drogas["countries"]] == [
+            "Form Management", "Shopping List", "Store Service MVP1", "Store Service MVP2"]
 
 
 # ── by service ───────────────────────────────────────────────────────────────
@@ -441,19 +615,6 @@ LOCATOR = ROOT + "NextGen Store Locator "
 
 
 class TestServices:
-    """BrowserStack has no service field: the folder says it, in the plan's names."""
-    PATHS = {1: LOCATOR + "API tests", 2: LOCATOR + "API tests > Nextgen Store Locator MVP2",
-             3: ROOT + "NextGen Akamai Waiting room > API tests", 4: ROOT + "NextGen Importer"}
-
-    def _cases(self):
-        def at(folder, ident, **kw):
-            return ng.parse({**_raw(ident, **kw), "folder_id": folder})
-        return [at(1, "C1", applies=["WTR", "LV"], covered=["WTR"]),
-                at(1, "C2", applies=["WTR"], status="Blocked"),
-                at(2, "C3", applies=["WTR", "SD"], covered=[]),
-                at(3, "C4", applies=["SD", "SV"], covered=["SD", "SV"]),
-                at(4, "C5", applies=["WTR"], status="Automation not applicable")]
-
     @pytest.mark.parametrize("path, service", [
         (LOCATOR + "API tests", "Store Service MVP1"),
         (LOCATOR + "API tests > NextGen Store Locator Error handling", "Store Service MVP1"),
@@ -473,55 +634,11 @@ class TestServices:
          "Product Information Management"),
         (ROOT + "Something New > API", "Something New"),
         ("[eLab] Baseline", ng.NO_SERVICE), ("", ng.NO_SERVICE)])
-    def test_the_folder_says_the_service(self, path, service):
+    def test_the_folder_says_the_service_of_a_case_outside_the_plan(self, path, service):
         assert ng.service_of(path) == service
 
-    def test_the_two_tables_are_the_same_rows(self, project):
-        project(self._cases(), self.PATHS)
-        by_bu, by_service = bl._nextgen_data(), bl._nextgen_data(by_service=True)
-        for col in ("Total", "Automated", "Partially Automated", "Backlog", "Not Applicable"):
-            assert by_bu[0][col].sum() == by_service[0][col].sum(), col
-        got = by_service[0].set_index("BU")
-        assert got["Total"].to_dict() == {"Store Service MVP1": 3, "Store Service MVP2": 2,
-                                          "Waiting Room": 2, "Importer": 1}
-        assert got["Automated"].to_dict() == {"Store Service MVP1": 1, "Store Service MVP2": 0,
-                                              "Waiting Room": 2, "Importer": 0}
-
-    def test_a_case_in_an_unknown_folder_is_still_counted(self, project):
-        project([_case("C1", applies=["WTR"])], {99: "elsewhere"})
-        assert list(ng.rows_by_service()) == [ng.NO_SERVICE]
-
-    def test_a_service_downloads_its_rows_with_their_business_unit(self, project):
-        project(self._cases(), self.PATHS)
-        ev = bl._tile_evidence("Waiting Room", "next_gen")
-        assert ev["Business Unit"].tolist() == ["Savers", "Superdrug"]
-        assert ev[ng.F_COVERED].tolist() == ["SV", "SD"]                # each row its own
-        recipe = bl._nextgen_recipe("Waiting Room", "automated", 2, 1)
-        assert dict(zip(recipe["Field"], recipe["Filter"]))["Folder"] == self.PATHS[3]
-
-    def test_the_areas_start_from_the_service(self, project):
-        project(self._cases(), self.PATHS)
-        areas = dict(zip(ng.area_frame("Watsons Turkey")["case_id"],
-                         ng.area_frame("Watsons Turkey")["section_path"]))
-        assert areas == {"C1": "Store Service MVP1", "C2": "Store Service MVP1",
-                         "C3": "Store Service MVP2", "C5": "Importer"}
-
-    def test_automated_without_a_country_is_said(self, project):
-        """A service finished everywhere reads 0% when its cases do not say where:
-        the page has to say why (Waiting Room and Store Service MVP2, 2026-12-22)."""
-        project(self._cases(), self.PATHS)
-        frames = bl._nextgen_data(by_service=True)[1]
-        assert ng.unplaced(frames[("Store Service MVP2", "next_gen")]) == (2, 1)
-        assert "2 of the Partially rows are 1 case whose" in bl._unplaced_note(frames)
-        assert bl._unplaced_note({1: frames[("Waiting Room", "next_gen")]}) == ""
-
-    def test_nothing_to_automate_is_not_a_red_zero(self, project):
-        project(self._cases(), self.PATHS)
-        table = bl._summary_table_html(bl._nextgen_data(by_service=True)[0],
-                                       ["Total", "Automated", "Not Applicable"], by="Service")
-        row = table[table.index("Importer"):]
-        assert "Nothing to automate" in row and "0.0%" not in row
-        assert '<th class="l">Service</th>' in table
+    def test_the_folders_use_the_plans_names(self):
+        assert set(ng.SERVICE_NAMES) <= {name for _pattern, name in ng._FOLDER_SERVICES}
 
     def test_a_link_to_a_service_opens_the_services(self, monkeypatch):
         monkeypatch.setattr(gf.nextgen_bs, "configured", lambda: True)
@@ -533,15 +650,6 @@ class TestServices:
         assert bl._row_picker("next_gen") == bl.BY_SERVICE
         assert bl._row_picker("website") == bl.BY_BU
         st.session_state.clear()
-
-    def test_the_static_export_has_both_tables(self, project):
-        from src import static_export as se
-        project(self._cases(), self.PATHS)
-        bus, services = (se._run_entry(bl.RUN_BIG, "next_gen", by)
-                         for by in (bl.BY_BU, bl.BY_SERVICE))
-        assert bus["total"] == services["total"]
-        room = next(r for r in services["rows"] if r["bu"] == "Waiting Room")
-        assert [c[0] for c in room["countries"]] == ["Savers", "Superdrug"]
 
 
 # ── the section ──────────────────────────────────────────────────────────────
@@ -569,7 +677,8 @@ class TestScope:
 
     def test_its_bus_come_in_the_dashboards_order(self, monkeypatch):
         monkeypatch.setattr(gf.nextgen_bs, "configured", lambda: True)
-        assert gf.bus_for_scope("next_gen") == [b for b in gf._BU_ORDER if b in ng.KNOWN_BUS]
+        assert gf.bus_for_scope("next_gen") == [
+            b for b in gf._BU_ORDER if b in ng.KNOWN_BUS] + [ng.NO_BU]
 
     def test_it_does_not_wait_for_testrail(self):
         """Opened first in the morning, it used to sit through the whole TestRail load."""
@@ -586,39 +695,39 @@ class TestScope:
                                                      "martech")] == [True, True, False, False]
 
 
-def _draw(cases=(), *, fails=""):
-    """The Backlog tab under Next Gen, reading *cases* — or failing to."""
-    def app(cases, fails):
+def _draw(plan=None, *, fails=""):
+    """The Backlog tab under Next Gen, reading *plan* — or failing to."""
+    def app(plan, fails):
         from src import nextgen_bs as ng
         from src.ui import backlog_tab as bl
 
-        def load():
+        def fetch():
             if fails:
                 raise ng.BrowserStackError(fails)
-            return cases, 1.0
-        saved = (ng.load, bl.global_filter.current)
-        ng.load, bl.global_filter.current = load, lambda: ("next_gen", "Drogas")
-        ng.rows_by_bu.clear()
+            return plan
+        saved = (ng._fetch_plan, ng.load, ng.folder_paths, bl.global_filter.current)
+        ng._fetch_plan, ng.load, ng.folder_paths = fetch, lambda: ([], 1.0), lambda: {}
+        bl.global_filter.current = lambda: ("next_gen", "Drogas")
         try:
             bl.render()
             if not fails:
                 bl.render_detail(popup=True)
         finally:
-            ng.load, bl.global_filter.current = saved
-            ng.rows_by_bu.clear()
-    return AppTest.from_function(app, args=(list(cases), fails), default_timeout=30).run()
+            ng._fetch_plan, ng.load, ng.folder_paths, bl.global_filter.current = saved
+    return AppTest.from_function(app, args=(plan, fails), default_timeout=30).run()
 
 
 class TestPage:
     def test_the_table_and_a_window_are_drawn(self):
-        at = _draw([_case("C1", applies=["WTR", "LV"], covered=["WTR"]),
-                    _case("TC-2", status=None, tags=())])
+        at = _draw(_as_read())
         assert not at.exception, at.exception
         assert not at.warning                                   # no "do not quote" any more
         drawn = " ".join(m.value for m in at.markdown)
-        assert "Watsons Turkey" in drawn and "Drogas" in drawn and "All Business Units" in drawn
+        assert ng.NO_BU in drawn and "Drogas" in drawn and "All Business Units" in drawn
         assert "class='panel'" in drawn                         # Drogas' window
+        assert "Partially" not in drawn and "To be Updated" not in drawn
         assert [r.options for r in at.radio] == [["By Business Unit", "By Service"]]
+        assert any("not counted here: CIAM (21 tests)" in c.value for c in at.caption)
 
     def test_a_failure_shows_an_error_and_no_figure(self):
         at = _draw(fails="HTTP 500")

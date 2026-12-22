@@ -789,12 +789,14 @@ def _prebuild_derived() -> None:
             _tile_evidence(bu, scope)
     except Exception:                                                   # noqa: BLE001
         logger.exception("Pre-building the Backlog tile evidence failed")
-    # The two sources of their own, so that nobody waits for them either: nine
-    # requests to BrowserStack and the folder tree, two to the Martech instance.
+    # The two sources of their own, so that nobody waits for them either: the plan (a
+    # request per run), the cases and the folder tree from BrowserStack, two requests to
+    # the Martech instance.
     # Other limits than TestRail's, and here a slow answer holds up nobody.
     from . import martech, nextgen_bs
     for name, source, reads in (
-            ("Next Gen", nextgen_bs, (nextgen_bs.rows_by_bu, nextgen_bs.rows_by_service)),
+            ("Next Gen", nextgen_bs, (nextgen_bs.tests, nextgen_bs.load,
+                                       nextgen_bs.folder_paths)),
             ("Martech", martech, (martech.fetch_plan, martech.fetch_statuses))):
         if not source.configured():
             continue

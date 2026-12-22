@@ -55,7 +55,7 @@ def bus_for_scope(scope: str) -> list[str]:
     if scope == "martech":
         return [b for b in _BU_ORDER if b in martech.KNOWN_BUS]
     if scope == "next_gen":
-        return [b for b in _BU_ORDER if b in nextgen_bs.KNOWN_BUS]
+        return [b for b in _BU_ORDER if b in nextgen_bs.KNOWN_BUS] + [nextgen_bs.NO_BU]
     bus = {r.bu for r in ALL_RULES if r.scope == scope}
     ordered = [b for b in _BU_ORDER if b in bus]
     return ordered + sorted(b for b in bus if b not in ordered)
@@ -152,9 +152,8 @@ def current() -> tuple[str, str]:
     bus = bus_for_scope(scope)
     bu = st.session_state.get(f"global_bu_{scope}")
     if scope == "martech" or (scope == "next_gen" and nextgen_bs.is_service(str(bu or ""))):
-        # The BUs are the plan's, and Next Gen's services its folders: a run or a
-        # folder this module does not know is a row of its own, so no fixed list can
-        # say what is valid.
+        # Martech's BUs are its plan's: a run this module does not know is a row of its
+        # own, so no fixed list can say what is valid.  A service is a row of Next Gen's.
         return scope, str(bu or "")
     if bu not in bus:
         bu = bus[0] if bus else ""

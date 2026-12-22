@@ -81,26 +81,27 @@ minus Blocked, On hold and N/A; *Merged* is **Passed**; *Backlog* is the rest of
 is in scope. *Progress* is merged ÷ in scope: the share of a backlog, **not a
 coverage**, so it is never compared with the 80% target. Martech is not in the Overview.
 
-**Next Gen** — read from BrowserStack, where the project moved on 30 November 2026, and
-counted by the Website's rule: one row per case and country it applies to
-(`multi_countries`), automated where **Java Country Coverage** says the script runs. A
-case automated in some of its countries is Partially Automated in the others; one that
-is Automated with no country stated is Partially Automated everywhere, and is listed in
-Data quality. ICI's Luxembourg counts at every priority here. BrowserStack has no
-device, framework or Production Sanity for these cases, so neither has this page. **By
+**Next Gen** — read from BrowserStack, where the project moved on 30 November 2026, out
+of test plan **TP-132**, "NextGen Automation Backlog". The plan has a run per service and
+Business Unit, and a row here is one test of one run. Its result in the plan decides it:
+**Passed**, **Passed (stubbed)** and **Passed with issue** are Automated, **Not
+Applicable** is Not Applicable, anything else is Backlog, still to be automated. The case's
+own Automation Status decides nothing: where it says otherwise the page says for how many
+tests, and Data quality lists them. Six services are counted; what else the plan holds,
+and the runs of no Business Unit of this dashboard, is named under the table. **By
 Service** cuts the same rows by service instead of by Business Unit, so both tables have
-one total: the service is read from the folder the case is in, under the name it has in
-the automation plan on Confluence; a folder the plan does not name keeps its own.
-(Until 22 December 2026 a "Microservices" scope read the same
-project from TestRail and counted only the countries already automated: its 95% and
-this figure do not measure the same thing.)
+one total; a run that covers its service for everybody at once is "Not split by BU".
+There is no device, framework, country or Production Sanity here. *Coverage* has the Not
+Applicable in its denominator, as everywhere; the smaller figure leaves them out.
+(Until 22 December 2026 the rows were the regression cases, one per country, read from
+the cases' own fields: that figure and this one do not measure the same thing.)
 
 **The baseline** (what the Backlog tab measures) — depends on the scope:
 
 | Scope | What's in the baseline | Device |
 |---|---|---|
 | 🌐 Website | cases labelled `big_regr_desktop` / `big_regr_mobile` | from the label (Desktop / Mobile) |
-| 🧩 Next Gen | the same labels, as BrowserStack tags | none: one row per case × country |
+| 🧩 Next Gen | the tests of BrowserStack's plan TP-132, for the six services counted | none: one row per test, in the run of a Business Unit |
 | 📱 Mobile App | cases with **Priority High** (No Regression) **or Highest** (Smoke) | **both** platforms, iOS and Android, in **every market** of the BU: one row per case × platform × market |
 
 The Mobile App baseline reads a case's status whatever its TestRail Type, and has
@@ -257,8 +258,9 @@ METHODOLOGY_FOR_LLM = ("""
 - The BASELINE depends on scope:
     · Website      → cases labelled `big_regr_desktop` / `big_regr_mobile`;
                      device comes from the label (Desktop / Mobile).
-    · Next Gen     → same labels, as BrowserStack tags; no device: one row per case
-                     and country it applies to.
+    · Next Gen     → the tests of BrowserStack's plan TP-132, a run per service and BU;
+                     no device or country.  The result in the plan decides: Passed,
+                     Passed (stubbed), Passed with issue = Automated.
     · Mobile App   → cases with Priority High (No Regression) or Highest
                      (Smoke); every case counts on iOS AND Android in every
                      market of the BU (e.g. Drogas LV + LT: 4 rows per case).

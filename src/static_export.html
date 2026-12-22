@@ -67,6 +67,7 @@ select{min-width:170px;padding:6px 8px;border:1px solid var(--border-2);border-r
 .line b{color:var(--ink);font-variant-numeric:tabular-nums}
 .line .k{color:var(--muted)}
 .none{margin:16px 0 0;color:var(--muted)}
+.note{margin:8px 2px 0;font-size:12px;line-height:1.5;color:var(--muted)}
 .nojs{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 @media (max-width:720px){
   main{padding:16px 12px 32px}
@@ -105,6 +106,7 @@ select{min-width:170px;padding:6px 8px;border:1px solid var(--border-2);border-r
   <section class="tiles" id="kpis"></section>
   <h2 id="all"></h2>
   <div class="box" id="table"></div>
+  <div id="notes"></div>
   <section class="card" id="detail">
     <div class="head">
       <h2 id="bu-title"></h2>
@@ -138,6 +140,8 @@ const DATA = /*__DATA__*/null;
   function scope() { return DATA.scopes[state.scope]; }
   function run() { return scope().runs[state.run]; }
   function isMapp() { return scope().scope === "Mobile App"; }
+  // Next Gen's plan knows neither Partially nor To be updated.
+  function isPlan() { return scope().scope === "Next Gen"; }
 
   function tile(label, value, under) {
     return '<div class="tile"><div class="l">' + esc(label) + '</div><div class="n">' + value +
@@ -187,7 +191,8 @@ const DATA = /*__DATA__*/null;
       ["partially_automated", "Partially", "m"], ["not_applicable", "Not applicable", "m"],
       ["unknown", "Unknown", "m"]];
     return cols.filter(function (c) {
-      if (c[0] !== "in_progress" && c[0] !== "unknown") return true;
+      if (c[0] !== "in_progress" && c[0] !== "unknown" &&
+          !(isPlan() && (c[0] === "partially_automated" || c[0] === "to_be_updated"))) return true;
       return rows.some(function (r) { return v(r.stats, c[0]) > 0; });
     });
   }
@@ -209,7 +214,7 @@ const DATA = /*__DATA__*/null;
         }
         return '<td class="' + c[2] + '" data-label="' + c[1] + '"><span>' + num(v(s, c[0])) + extra + "</span></td>";
       }).join("");
-      var real = v(s, "cov_total"), cov = v(s, "cov_ex_partial"), covCell;
+      var real = v(s, "cov_total"), cov = v(s, "cov_ex_partial"), covCell, doable = v(s, "cov_automatable");
       if (!v(s, "total")) {
         covCell = '<span class="dash">—</span>';
       } else if (v(s, "not_applicable") === v(s, "total")) {
@@ -217,12 +222,16 @@ const DATA = /*__DATA__*/null;
       } else {
         covCell = '<div class="cov"><div class="track"><div class="fill" style="width:' + Math.min(cov, 100) +
           "%;background:" + r.cov_color + '"></div></div><span class="cv" style="color:' + r.cov_ink + '">' +
-          pct(cov) + "</span></div>" + (cov !== real ? '<span class="sub">incl. Partially <b style="color:' + r.real_ink + '">' + pct(real) + "</b></span>" : "");
+          pct(cov) + "</span></div>" + (cov !== real ? '<span class="sub">incl. Partially <b style="color:' + r.real_ink + '">' + pct(real) + "</b></span>" : "") +
+          (isPlan() && doable !== real ? '<span class="sub">excl. Not Applicable <b style="color:' + r.doable_ink + '">' + pct(doable) + "</b></span>" : "");
       }
       return '<tr data-i="' + i + '"' + (i === state.bu ? ' class="sel"' : "") + '><td class="l"><button type="button" class="bu">' +
         esc(r.bu) + "</button></td>" + cells + '<td class="l c" data-label="' + covHead + '">' + covCell + "</td></tr>";
     }).join("");
     $("table").innerHTML = "<table>" + head + "<tbody>" + body + "</tbody></table>";
+    $("notes").innerHTML = (run().notes || []).map(function (n) {
+      return '<p class="note">' + esc(n) + "</p>";
+    }).join("");
     Array.prototype.forEach.call($("table").querySelectorAll("tbody tr"), function (tr) {
       tr.addEventListener("click", function () {
         state.bu = Number(tr.getAttribute("data-i")); state.country = ""; state.device = "";
@@ -243,10 +252,10 @@ const DATA = /*__DATA__*/null;
     $("bu-title").textContent = r.bu;
     options($("sel-bu"), run().rows.map(function (x, i) { return [String(i), x.bu]; }), String(state.bu));
     var countries = r.countries || [], devices = r.devices || [];
-    var service = run().by === "Service";
+    var cut = run().cut;
     $("lab-row").textContent = run().by;
-    $("lab-cut").textContent = service ? "Business Unit" : "Country";
-    options($("sel-country"), [["", service ? "All Business Units" : "All countries"]].concat(countries), state.country);
+    $("lab-cut").textContent = cut;
+    options($("sel-country"), [["", cut === "Country" ? "All countries" : "All " + cut + "s"]].concat(countries), state.country);
     options($("sel-device"), [["", "All devices"]].concat(devices.map(function (d) { return [d, d]; })), state.device);
     $("sel-country").disabled = countries.length < 2;
     $("sel-device").disabled = devices.length < 2;
@@ -260,9 +269,9 @@ const DATA = /*__DATA__*/null;
       tile("Automated", num(v(s, "automated")), cases(v(s, "u_auto"))),
       tile("Backlog", num(v(s, "backlog")), cases(v(s, "u_back")))];
     if (v(all, "in_progress")) t.push(tile("In progress", num(v(s, "in_progress")), cases(v(s, "u_ip"))));
-    t.push(tile("Partially automated", num(v(s, "partially_automated")), cases(v(s, "u_part"))),
-      tile("To be updated", num(v(s, "to_be_updated")), cases(v(s, "u_tbu"))),
-      tile("Not applicable", num(v(s, "not_applicable")), cases(v(s, "u_na"))));
+    if (!isPlan() || v(all, "partially_automated")) t.push(tile("Partially automated", num(v(s, "partially_automated")), cases(v(s, "u_part"))));
+    if (!isPlan() || v(all, "to_be_updated")) t.push(tile("To be updated", num(v(s, "to_be_updated")), cases(v(s, "u_tbu"))));
+    t.push(tile("Not applicable", num(v(s, "not_applicable")), cases(v(s, "u_na"))));
     if (v(all, "unknown")) t.push(tile("Unknown", num(v(s, "unknown")), ""));
     var line = [["Coverage", v(s, "cov_total")], ["Coverage vs Automatable", v(s, "cov_automatable")]];
     if (v(s, "partially_automated")) line.push(["Coverage excl. Partially Automated", v(s, "cov_ex_partial")]);

@@ -41,8 +41,8 @@ Counts
 Scopes
 ──────
   website            : the big_regr label baseline described above.
-  next_gen           : the same rule on BrowserStack's cases, built by
-                       `nextgen_bs.rows_by_bu` into the same frames.
+  next_gen           : the tests of plan TP-132 in BrowserStack, one per Business
+                       Unit run, built by `nextgen_bs.rows_by_bu` into the same frames.
   mobile_app         : a PRIORITY-based baseline (High/Highest), counted per
                        case × platform × market — see `_expand_mapp_baseline`.  It is served
                        by its own `_mapp_backlog_data()` so the Website's
@@ -861,7 +861,11 @@ def _summary_row(bu: str, scope: str, s: dict) -> dict:
         "To be Updated": s["to_be_updated"],
         "Not Applicable": s["not_applicable"], "Unknown": s["unknown"],
         "Coverage %": round(s["cov_total"], 1),
-        "Coverage excl. Partially %": round(s["cov_ex_partial"], 1),
+        # Next Gen has no partial gaps (a test is of one Business Unit) and a service can
+        # be finished with a third of its tests Not Applicable: 66.9% alone would read as
+        # work to do where there is none.
+        **({"Coverage vs Automatable %": round(s["cov_automatable"], 1)} if scope == "next_gen"
+           else {"Coverage excl. Partially %": round(s["cov_ex_partial"], 1)}),
     }
 
 
@@ -933,7 +937,7 @@ def _nextgen_data(by_service: bool = False) -> tuple[
         pd.DataFrame, dict[tuple[str, str], pd.DataFrame], dict[tuple[str, str], pd.DataFrame]]:
     """Next Gen in the shape every other loader returns, so that the table, the
     window, the pivot and the static export need no version of their own.  It is
-    cheap (a few thousand rows): only what it reads is cached.  *by_service* gives the
+    cheap (under a thousand rows): only what it reads is cached.  *by_service* gives the
     same rows one service per row instead of one Business Unit."""
     if by_service:
         frames = nextgen_bs.rows_by_service()
@@ -994,8 +998,8 @@ _RUN_MEANING = {
 # BUs' rows under a Mobile App heading — seen live on 2026-11-10.  A run that
 # can only show another scope's numbers is not offered.
 #
-# Next Gen has the regression alone: in BrowserStack nobody has ticked Small
-# No-Regression or Production Sanity on any case, and 3 of 510 are Highest.
+# Next Gen has its plan alone, under the baseline's key: it is not a run to choose, and
+# its name is never on the page.
 _RUNS_BY_SCOPE = {"mobile_app": [RUN_BIG, RUN_SMALL, RUN_SMOKE], "next_gen": [RUN_BIG]}
 
 # The Mobile App's baseline is not the big_regr labels, so the sentence under
@@ -1006,8 +1010,8 @@ _RUN_MEANING_MAPP = {
     RUN_SMOKE: "The subset with priority Highest.",
 }
 _RUN_MEANING_NEXT_GEN = {
-    RUN_BIG:   "Every case tagged `big_regr_desktop` or `big_regr_mobile` in BrowserStack, "
-               "once per country it applies to.",
+    RUN_BIG:   f"Every test of plan {nextgen_bs.PLAN} in BrowserStack, one per Business Unit: "
+               f"automated once it has Passed there, also stubbed or with an issue.",
 }
 _MEANING_BY_SCOPE = {"mobile_app": _RUN_MEANING_MAPP, "next_gen": _RUN_MEANING_NEXT_GEN}
 
@@ -1227,8 +1231,9 @@ def _baseline_pivot(expanded: pd.DataFrame, key_prefix: str) -> None:
     disp = expanded[["case_id", "country_label", "device", "category"]].copy()
     disp["Country"]  = disp["country_label"].map(lambda c: COUNTRY_NAMES.get(c, c))
     disp["Device"]   = disp["device"]
-    if "bu" in expanded.columns:
-        disp["Business Unit"] = expanded["bu"]
+    for column, dimension in (("bu", "Business Unit"), ("service", "Service")):
+        if column in expanded.columns:
+            disp[dimension] = expanded[column]
     disp["Category"] = disp["category"].map({
         "automated":      "Automated",
         "backlog":              "Backlog",
@@ -1239,9 +1244,11 @@ def _baseline_pivot(expanded: pd.DataFrame, key_prefix: str) -> None:
         "unknown":        "Unknown",
     }).fillna("Other")
 
-    # A device every row shares is not a dimension (Next Gen is all API); a service's
-    # rows are of several Business Units, and that is the first thing to ask of it.
-    available = [d for d in ("Business Unit", "Country") if d in disp.columns] + (
+    # A device every row shares is not a dimension (Next Gen is all API), nor is a country
+    # no row has; a service's rows are of several Business Units and a Business Unit's of
+    # several services, and that is the first thing to ask of either.
+    available = [d for d in ("Business Unit", "Service", "Country") if d in disp.columns
+                 and (d != "Country" or disp[d].astype(str).ne("").any())] + (
         ["Device"] if disp["Device"].nunique() > 1 else [])
 
     if len(available) == 1:                 # one way to cut it: nothing to pick
@@ -1565,11 +1572,10 @@ def _build_tile_evidence(bu: str, scope: str, run: str) -> pd.DataFrame:
         found = nextgen_bs.evidence(bu)
         return found if found.empty else found.assign(
             Category=found["_cat"].map(_CATEGORY_LABELS))[
-                ["Case ID", "Title", *(c for c in ("Business Unit", "Country") if c in found),
-                 "Category", *(c for c in found.columns if c not in (
-                     "Case ID", "Title", "Business Unit", "Country"))]
-            ].sort_values(["Category", "Case ID", *(
-                c for c in ("Business Unit", "Country") if c in found)])
+                ["Case ID", "Title", "Business Unit", "Service", "Category",
+                 *(c for c in found.columns if c not in (
+                     "Case ID", "Title", "Business Unit", "Service"))]
+            ].sort_values(["Category", "Service", "Business Unit", "Case ID"])
     _summary, expanded_by_bu, auto_by_bu = _run_data(run, scope)
     return _evidence_frame(expanded_by_bu.get((bu, scope)), scope, bu,
                            auto=auto_by_bu.get((bu, scope)),
@@ -1761,37 +1767,30 @@ def _filter_recipe(bu: str, scope: str, category: str,
     return pd.DataFrame(rows)
 
 
+# What a category is in the plan: the results that put a test in it.
+_PLAN_RESULTS = {
+    "total": "any", "automated": "Passed, Passed (stubbed) or Passed with issue",
+    "not_applicable": "Not Applicable",
+    "backlog": "anything but Passed, Passed (stubbed), Passed with issue and Not Applicable",
+}
+
+
 def _nextgen_recipe(bu: str, category: str, n_rows: int, n_cases: int) -> pd.DataFrame:
-    """`_filter_recipe` for Next Gen: the same subset, pulled out of BrowserStack."""
-    auto = ", ".join(sorted(AUTOMATED_VALUES))
+    """`_filter_recipe` for Next Gen: the same tests, found in BrowserStack."""
+    mine = nextgen_bs.counted()
     service = nextgen_bs.is_service(bu)
-    tokens = ", ".join(t for t, b in nextgen_bs._BU_OF_TOKEN.items() if service or b == bu)
-    folders = sorted({p for p in nextgen_bs._paths_or_none().values()
-                      if nextgen_bs.service_of(p) == bu}) if service else []
-    rows = [
+    mine = mine[mine["service" if service else "bu"] == bu].drop_duplicates("run")
+    return pd.DataFrame([
         {"Field": "Service" if service else "Business Unit", "Filter": bu},
-        *({"Field": "Folder", "Filter": p} for p in folders),
-        {"Field": "Project", "Filter": f"{nextgen_bs.PROJECT}: {nextgen_bs.project_url()}"},
-        {"Field": "Tags", "Filter": f"contains {_LABEL_DESKTOP} and/or {_LABEL_MOBILE}"},
-        {"Field": nextgen_bs.F_DEPRECATED, "Filter": "not ticked"},
-        {"Field": nextgen_bs.F_APPLIES, "Filter": f"any of: {tokens}"},
-        {"Field": f"{nextgen_bs.F_STATUS} (the custom field)",
-         "Filter": _STATUS_PREDICATE.get(category, "").format(
-             auto=auto, na=", ".join(sorted(_STATUS_NA)))
-         if category != "partially_automated" else f"one of: {auto}"},
-    ]
-    if category in ("automated", "partially_automated"):
-        verb = "names" if category == "automated" else "does NOT name"
-        rows.append({"Field": nextgen_bs.F_COVERED, "Filter": f"{verb} the row's country"})
-    rows += [
+        {"Field": "Test plan", "Filter": nextgen_bs.PLAN},
+        *({"Field": f"Run {run}", "Filter": f"{name}: {url}" if url else name}
+          for run, name, url in zip(mine["run"], mine["run_name"], mine["run_url"], strict=True)),
+        {"Field": "Result of the test in the run", "Filter": _PLAN_RESULTS.get(category, "")},
         {"Field": "", "Filter": ""},
-        {"Field": "EXPECTED", "Filter": f"{n_rows:,} rows over {n_cases:,} cases"},
-        {"Field": "Why they differ", "Filter": "the dashboard counts case × country; "
-                                               "BrowserStack counts cases"},
-        {"Field": "Careful", "Filter": "BrowserStack's built-in Automation Status calls "
-                                       "\"Automated UAT\" not automated: use the custom field"},
-    ]
-    return pd.DataFrame(rows)
+        {"Field": "EXPECTED", "Filter": f"{n_rows:,} tests over {n_cases:,} cases"},
+        {"Field": "Careful", "Filter": "the Automation Status of the case is not what decides: "
+                                       "it is one for every Business Unit, and often older"},
+    ])
 
 
 def _csv_writer(evidence: pd.DataFrame, category: str,
@@ -1824,7 +1823,7 @@ def _csv_writer(evidence: pd.DataFrame, category: str,
             buf = io.BytesIO()
             with pd.ExcelWriter(buf, engine="openpyxl") as xl:
                 sub.to_excel(xl, sheet_name="Rows", index=False)
-                recipe.to_excel(xl, index=False, sheet_name="BrowserStack filters"
+                recipe.to_excel(xl, index=False, sheet_name="In BrowserStack"
                                 if scope == "next_gen" else "TestRail filters")
             return buf.getvalue()
         except Exception:                                               # noqa: BLE001
@@ -1989,7 +1988,10 @@ def _detail_view(
     # always carried a zero would be noise for every BU without one; leaving
     # Unknown out where it is NOT zero, as this row did until 2026-12-21, made the
     # tiles of Watsons Turkey add up to four less than their own Total.
-    tiles = [t for t in tiles if t[0] not in ("in_progress", "unknown") or t[2]]
+    # The plan of Next Gen knows neither Partially nor To be Updated.
+    only_if_any = {"in_progress", "unknown"} | (
+        {"partially_automated", "to_be_updated"} if scope == "next_gen" else set())
+    tiles = [t for t in tiles if t[0] not in only_if_any or t[2]]
     key_base = re.sub(r"[^A-Za-z0-9]+", "_",
                       f"{scope}_{bu}_{RUNS.index(run) if run in RUNS else 0}")
     evidence = _tile_evidence(bu, scope, run)     # cached: one build per run and refresh
@@ -2157,7 +2159,7 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
             continue
         if c == "Automated" and fw_cols:
             items.append(("auto", fw_used))
-        elif c not in stack_cols:
+        elif c not in stack_cols or len(stack_cols) == 1:      # one figure is no stack
             items.append(("col", c))
         elif not any(k == "stack" for k, _ in items):
             items.append(("stack", stack_cols))
@@ -2271,6 +2273,12 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
                 f"partial gaps included — the figure the Business Unit&#39;s window "
                 f"opens on.'>incl. Partially <b style='color:{ink}'>{real:.1f}%</b></span>"
             )
+        elif abs(float(r.get("Coverage vs Automatable %", real)) - real) >= 0.05:
+            doable = float(r["Coverage vs Automatable %"])
+            ex_html = (f"<span class='cov-ex' title='Automated over what can be automated: "
+                       f"the Not Applicable left out.'>excl. Not Applicable "
+                       f"<b style='color:{health_ink(coverage_health(doable)[1])}'>"
+                       f"{doable:.1f}%</b></span>")
         cov_cell = (
             f'<td class="l"><div class="cov-wrap">'
             f'<div class="cov-track"><div class="cov-fill" '
@@ -2362,15 +2370,41 @@ def _row_picker(scope: str) -> str:
                        format_func=lambda v: f"By {v}")
 
 
-def _unplaced_note(expanded_by_bu: dict[tuple[str, str], pd.DataFrame]) -> str:
-    """What the coverage of Next Gen leaves out for want of a country, or ""."""
-    n_rows, n_cases = nextgen_bs.unplaced(pd.concat(expanded_by_bu.values(), ignore_index=True))
-    if not n_rows:
+def _unconfirmed_note(name: str = "") -> str:
+    """How many of the tests counted as automated are not automated on the case itself,
+    in all of Next Gen or for one Business Unit or service; "" when none is.  The figure
+    follows the plan, and whoever quotes it has to know how far the cases back it."""
+    try:
+        found = nextgen_bs.disagreements(name)
+    except nextgen_bs.BrowserStackError as exc:
+        logger.warning("Next Gen's cases could not be read: %s", exc)
+        return "The cases could not be read, so the plan could not be checked against them."
+    found = found[found["category"] == "automated"]
+    if found.empty:
         return ""
-    return (f"{n_rows:,} of the Partially rows are {n_cases:,} "
-            f"{'case' if n_cases == 1 else 'cases'} whose status is Automated but whose "
-            f"`{nextgen_bs.F_COVERED}` is empty in BrowserStack: they do not say in which "
-            f"country, so they do not count as Automated.")
+    where = found["service"].value_counts()
+    split = (" (" + ", ".join(f"{k} {int(v):,}" for k, v in where.items()) + ")"
+             if len(where) > 1 else "")
+    verb = "test counts" if len(found) == 1 else "tests count"
+    return (f"{len(found):,} {verb} as automated because the plan says Passed, while the case's "
+            f"own `{nextgen_bs.F_STATUS}` does not say Automated{split}.")
+
+
+def _nextgen_notes() -> list[str]:
+    """What the reader of Next Gen's table has to know that no row of it says."""
+    others, tests, runs = nextgen_bs.not_counted()
+    notes = [note] if (note := _unconfirmed_note()) else []
+    left = []
+    if others:
+        left.append(", ".join(f"{k} ({v:,} tests)" for k, v in others.items()))
+    if tests:
+        left.append(f"{tests:,} tests in {runs:,} runs of no Business Unit on this dashboard")
+    if left:
+        notes.append(f"In {nextgen_bs.PLAN} but not counted here: {'; '.join(left)}.")
+    if new := nextgen_bs.new_results():
+        notes.append(f"Counted as still to be automated, because nobody has said what they mean: "
+                     f"tests with the result {', '.join(new)}.")
+    return notes
 
 
 def _load_run(run: str, scope: str, by: str = BY_BU):
@@ -2385,7 +2419,7 @@ def _load_run(run: str, scope: str, by: str = BY_BU):
             summary, expanded_by_bu, auto_by_bu = (
                 _nextgen_data(by_service=True) if by == BY_SERVICE else _run_data(run, scope))
             if scope == "next_gen":
-                freshness.note_read(scope, nextgen_bs.load()[1])
+                freshness.note_read(scope, nextgen_bs.read_at())
     except nextgen_bs.BrowserStackError as exc:
         # Shown, never turned into zeros: a table of "0 automated" would be a figure.
         logger.warning("Next Gen could not be read from BrowserStack: %s", exc)
@@ -2412,7 +2446,8 @@ def _table_file_name(scope: str, run: str, by: str = BY_BU) -> str:
     """"automation_baseline_website_smoke_2026-12-21.csv": the run and the day of
     the data.  Every run used to download under one name, so a Production Sanity
     table and the regression's were told apart only by opening them."""
-    slug = re.sub(r"[^a-z0-9]+", "_", run.lower()).strip("_")
+    name = nextgen_bs.PLAN if scope == "next_gen" else run
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
     slug += "_by_service" if by == BY_SERVICE else ""
     return (f"automation_baseline_{scope}_{slug}_"
             f"{freshness.business_day(freshness.stamp()):%Y-%m-%d}.csv")
@@ -2476,7 +2511,8 @@ def render() -> None:
     # "Unknown" (the case is automated nowhere and no status explains the row)
     # is shown only when it occurs, so Total always equals the sum of the
     # columns.
-    for empty_col in ("Unknown", "Playwright", "In Progress"):
+    for empty_col in ("Unknown", "Playwright", "In Progress", *(
+            ("Partially Automated", "To be Updated") if scope == "next_gen" else ())):
         if empty_col in display.columns and int(display[empty_col].sum()) == 0:
             display = display.drop(columns=[empty_col])
     # Column order is scope-aware: Java/TestIM for the Website, iOS/Android for
@@ -2548,8 +2584,8 @@ def render() -> None:
         selected_bu=global_filter.opened(scope),
         saves=saves, save_unit=save_unit, clickable=True, total=total, by=by),
         unsafe_allow_html=True)
-    if scope == "next_gen" and (note := _unplaced_note(expanded_by_bu)):
-        st.caption(note + "  Data quality lists them.")
+    if scope == "next_gen" and (notes := _nextgen_notes()):
+        st.caption("  \n".join(notes))
     if picked:
         _open_bu(scope, picked, run)
     if run == RUN_EXT:
@@ -2686,5 +2722,5 @@ def render_detail(*, popup: bool = False) -> None:
                 if run == RUN_EXT else f"No {run} rows for **{bu}** in this scope.")
         return
     _detail_view(bu, scope, expanded_by_bu, auto_by_bu, run=run)
-    if scope == "next_gen" and (note := _unplaced_note({(bu, scope): exp})):
+    if scope == "next_gen" and (note := _unconfirmed_note(bu)):
         st.caption(note)

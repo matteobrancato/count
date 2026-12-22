@@ -1,34 +1,38 @@
 """Next Gen, read from BrowserStack Test Management.
 
 The first project moved out of TestRail (import of 2026-11-30, project PR-182
-"Microservices").  It was a beta next to a Microservices scope that went on reading
-TestRail, frozen since the move, until 2026-12-22, when Matteo had that one removed
-and chose the rule for this one.
+"Microservices").
 
-THE RULE is the Website's: one row per case and country the case applies to
-(`multi_countries`), automated where Java Country Coverage says the script runs, and
-Coverage = automated rows over all of them.  The scope it replaced took its countries
-from Java Country Coverage alone, a field filled in once a case is automated: it
-measured what was done against itself, and read 95% on 122 of 520 cases.
+THE RULE: test plan TP-132, "AQA: NextGen Automation Backlog", says what is to be
+automated and what is.  It has a sub-plan per service and, in it, a run per Business
+Unit; one row here is one test of one run, and the result it has there decides it:
+Passed, Passed (stubbed) and Passed with issue are automated, Not Applicable is Not
+Applicable, anything else is still to be automated (Matteo, 2026-12-22).
+
+Until that day the rows were the regression cases, one per country, read from the
+cases' own fields.  The arithmetic was right and the fields were not: services the team
+had finished read 0% because nobody had filled in the country, 214 tests of Form
+Management were done in the plan and "Not automated" on the case, and 109 cases the
+plan does not hold were in the total.  What the case says is still read, to list where
+the two disagree (`disagreements`) and what the plan leaves out (`outside_the_plan`).
 
 READ-ONLY by construction: the one function that talks to BrowserStack issues a
 GET, and there is no other.  The API key may be able to write; this code is not.
 
 Like Martech, nothing here touches the TestRail pipeline — own session, own limit,
-own caches.  This module turns BrowserStack's cases into the same frames the Website's
-baseline is made of, so the table, the Business Unit's window, the downloads and the
-coverage by area are the Backlog's and Coverage's own, not a second version of them.
+own caches.  This module turns the plan into the same frames the Website's baseline is
+made of, so the table, the Business Unit's window, the downloads and the coverage by
+area are the Backlog's and Coverage's own, not a second version of them.
 
-Traps found while comparing the two tools, 2026-12-14:
+Traps, found by asking the API (2026-12-14 and 2026-12-22):
 
+* TP-132 answers "no run": they are in its sub-plans, listed by `/sub-test-plans`,
+  which the documentation does not mention.
+* With `minify` a run's tests come under BrowserStack's own ids (TC-…) and not the ones
+  everybody uses (C…, TestRail's), so it is not used.
 * BrowserStack's built-in `automation_status` says "not automated" for the cases
-  whose status is "Automated UAT" (96 of them).  The figures come from the custom
-  field **Automation Status**, the one that came over from TestRail.
-* The cases created in BrowserStack (TC-…) have no Automation Status and no
-  country until somebody fills them in, so they are listed under Data quality instead
-  of being silently left out.
-* A reply without the fields this module counts is an ERROR, never a table of
-  zeros: a renamed field must not be able to turn into "0 automated".
+  whose status is "Automated UAT": read the custom field **Automation Status**.
+* A reply without what this module counts is an ERROR, never a table of zeros.
 """
 from __future__ import annotations
 
@@ -46,8 +50,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from .bu_rules import ALL_COUNTRY_TOKENS, AUTOMATED_VALUES
-from .freshness import DAY_TTL, computed_cache
+from .bu_rules import AUTOMATED_VALUES
+from .freshness import DAY_TTL
 
 logger = logging.getLogger(__name__)
 
@@ -65,13 +69,12 @@ SECRET_USER, SECRET_KEY = SECRET_USERS[0], SECRET_KEYS[0]
 _PAGE_SIZE = 300
 _MAX_PAGES = 200              # a `next` that never ends must not loop forever
 _ATTEMPTS = 4
+_WORKERS = 6                  # requests at once, far from the limit
 
 # The custom fields read, by their BrowserStack name (matched case-insensitively).
 F_STATUS = "Automation Status"
 F_APPLIES = "multi_countries"
-F_COVERED = "Java Country Coverage"
 F_DEPRECATED = "Deprecated"
-F_BIG_FLAG = "Big No-Regression"
 _REGRESSION_TAGS = ("big_regr_desktop", "big_regr_mobile")
 
 
@@ -171,6 +174,168 @@ def _retry_after(resp: requests.Response) -> float:
         return 10.0
 
 
+def _listed(path: str, key: str) -> list[dict]:
+    """Every item *path* lists under *key*, over its pages.  Fewer than BrowserStack
+    says there are is an error: a partial list is a wrong total."""
+    found: list[dict] = []
+    page: int | None = 1
+    for _ in range(_MAX_PAGES):
+        payload = _get(path, {"p": page, "page_size": _PAGE_SIZE})
+        found += payload.get(key) or []
+        info = payload.get("info") or {}
+        page = info.get("next")
+        if not page:
+            break
+    declared = int(info.get("count") or 0)
+    if page or len(found) < declared:
+        raise BrowserStackError(f"Only {len(found):,} of the {declared:,} items BrowserStack "
+                                f"declares were read from {path}; nothing is shown.")
+    return found
+
+
+# ── the plan ──────────────────────────────────────────────────────────────────
+PLAN = "TP-132"
+# The services counted, by their sub-plan: the identifier, because a name gets edited.
+# The perimeter is Matteo's (2026-12-22); what else the plan holds is named on the page.
+SERVICES = {
+    "STP-435": "Store Service MVP1", "STP-437": "Store Service MVP2",
+    "STP-434": "Address Lookup", "STP-436": "Shopping List",
+    "STP-438": "Waiting Room", "STP-431": "Form Management",
+}
+SERVICE_NAMES = tuple(SERVICES.values())
+# The first word a run's name has after its service's: "AQA: Shopping List DRG".
+_BU_OF_RUN = {
+    "DRG": "Drogas", "IPXL": "ICI Paris XL", "KV": "Kruidvat", "TP": "Trekpleister",
+    "TPS": "The Perfume Shop", "SD": "Superdrug", "SV": "Savers",
+    "WTR": "Watsons Turkey", "WUA": "Watsons Ukraine", "UA": "Watsons Ukraine",
+}
+# A run that covers its service for everybody at once (Waiting Room has one).
+NO_BU = "Not split by BU"
+
+_AUTOMATED_RESULTS = frozenset({"passed", "passed (stubbed)", "passed with issue"})
+_NA_RESULTS = frozenset({"not applicable"})
+# Still to be automated, like any other: named so that a NEW result can be told from them.
+_OPEN_RESULTS = frozenset({"untested", "no-run", "blocked", "to-do", "retest", "in progress",
+                           "skipped", "failed"})
+
+
+def _result(raw: Any) -> str:
+    """A result in one spelling: the API writes its own in lower case with underscores
+    ("in_progress") and the project's as they are shown ("Passed (stubbed)")."""
+    return " ".join(str(raw or "untested").replace("_", " ").split()).lower()
+
+
+def category_of(result: str) -> str:
+    """The Backlog's category for a result of the plan."""
+    result = _result(result)
+    return ("automated" if result in _AUTOMATED_RESULTS
+            else "not_applicable" if result in _NA_RESULTS else "backlog")
+
+
+def _name(raw: Any) -> str:
+    return re.sub(r"^\s*AQA\s*:\s*", "", str(raw or ""), flags=re.IGNORECASE).strip()
+
+
+def bu_of_run(run: str, plan: str) -> str:
+    """The Business Unit of a run, from what its name adds to its sub-plan's: NO_BU
+    when it adds nothing, "" when it is none of this dashboard's."""
+    said, service = _name(run).split(), _name(plan).split()
+    if [w.lower() for w in said[:len(service)]] == [w.lower() for w in service]:
+        said = said[len(service):]
+    return _BU_OF_RUN.get(said[0].upper(), "") if said else NO_BU
+
+
+def _address(item: dict) -> str:
+    """The page of *item* as BrowserStack gives it: it is made of an internal number, so
+    it cannot be built from the identifier.  Nothing but its own site is a link."""
+    url = str((item.get("urls") or {}).get("self") or "")
+    return url if url.startswith(f"{BASE_URL}/projects/") else ""
+
+
+@st.cache_data(ttl=DAY_TTL, show_spinner=False)
+def _fetch_plan() -> dict:
+    """The plan as it is: {"plans": {id: name}, "runs": {id: (name, address)}, "tests":
+    [plain dict, …], "read_at": …}.  Whole, the parts not counted included: the page says
+    what they are, and a case outside the counted runs may be in another."""
+    root = f"/api/v2/projects/{PROJECT}"
+    plans = {str(p["identifier"]): str(p.get("name") or "")
+             for p in _listed(f"{root}/test-plans/{PLAN}/sub-test-plans", "sub_test_plans")}
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        runs = [(plan, str(r["identifier"]), str(r.get("name") or ""), _address(r))
+                for plan, found in zip(plans, pool.map(
+                    lambda p: _listed(f"{root}/test-plans/{p}/test-runs", "test_runs"), plans),
+                    strict=True) for r in found]
+        read = pool.map(
+            lambda r: _listed(f"{root}/test-runs/{r[1]}/test-cases", "test_cases"), runs)
+        tests = [{"plan": plan, "run": run, "case_id": str(t.get("identifier") or ""),
+                  "title": str(t.get("name") or ""), "result": str(t.get("latest_status") or ""),
+                  "type": str(t.get("case_type") or ""), "priority": str(t.get("priority") or ""),
+                  "folder_id": int((t.get("folder_path") or [0])[-1])}
+                 for (plan, run, *_), found in zip(runs, read, strict=True) for t in found]
+    data = {"plans": plans, "runs": {run: (name, url) for _p, run, name, url in runs},
+            "tests": tests, "read_at": time.time()}
+    _check_plan(data)
+    return data
+
+
+def _check_plan(data: dict) -> None:
+    """Refuse a plan in which a service is missing, or nothing has passed: a sub-plan
+    made anew or a renamed result must not read as a lower figure."""
+    filled = {t["plan"] for t in data["tests"]}
+    missing = [f"{name} ({plan})" for plan, name in SERVICES.items() if plan not in filled]
+    if missing:
+        raise BrowserStackError(f"Test plan {PLAN} has no test for {', '.join(missing)}. Nothing "
+                                f"is shown rather than a total without it.")
+    if not any(category_of(t["result"]) == "automated" for t in data["tests"]):
+        raise BrowserStackError(f"No test of plan {PLAN} has passed: the results may have been "
+                                f"renamed. Nothing is shown rather than counted as zero.")
+
+
+def read_at() -> float:
+    """When the plan was read."""
+    return _fetch_plan()["read_at"]
+
+
+def tests() -> pd.DataFrame:
+    """Every test of the plan: where it is, its result and the Backlog's category.
+    `service` is "" for a sub-plan that is not counted, `bu` "" for a run of no Business
+    Unit on this dashboard; a row with both is a row of the figures."""
+    data = _fetch_plan()
+    _check_plan(data)                 # after a deploy the copy may predate SERVICES
+    out = pd.DataFrame(data["tests"])
+    bus = {run: bu_of_run(data["runs"][run][0], data["plans"][plan])
+           for plan, run in out[["plan", "run"]].drop_duplicates().itertuples(index=False)}
+    return out.assign(
+        service=out["plan"].map(SERVICES).fillna(""), plan_name=out["plan"].map(data["plans"]),
+        run_name=out["run"].map({run: name for run, (name, _url) in data["runs"].items()}),
+        run_url=out["run"].map({run: url for run, (_name, url) in data["runs"].items()}),
+        bu=out["run"].map(bus),
+        category=out["result"].map(category_of))
+
+
+def counted() -> pd.DataFrame:
+    """The tests the figures are made of."""
+    every = tests()
+    return every[every["service"].ne("") & every["bu"].ne("")].reset_index(drop=True)
+
+
+def not_counted() -> tuple[dict[str, int], int, int]:
+    """What the plan holds and the figures do not: ({sub-plan: tests}, and of the
+    counted services the tests and runs of no Business Unit on this dashboard)."""
+    every = tests()
+    others = every[every["service"].eq("")].groupby("plan_name").size()
+    away = every[every["service"].ne("") & every["bu"].eq("")]
+    return ({_name(k): int(v) for k, v in others.sort_values(ascending=False).items()},
+            len(away), away["run"].nunique())
+
+
+def new_results() -> list[str]:
+    """Results nobody has said how to count: they are in the work to do, and named."""
+    known = _AUTOMATED_RESULTS | _NA_RESULTS | _OPEN_RESULTS
+    return sorted({r for r in counted()["result"]
+                   if _result(r) not in known and not _result(r).startswith("failed")})
+
+
 # ── one case, as this module sees it ──────────────────────────────────────────
 @dataclass(frozen=True)
 class Case:
@@ -182,18 +347,7 @@ class Case:
     status: str                           # custom Automation Status, "" if not set
     regression: bool                      # carries a big_regr_… tag
     deprecated: bool
-    big_flag: bool                        # the "Big No-Regression" checkbox
     applies: tuple[str, ...] = field(default=())     # countries it applies to
-    covered: tuple[str, ...] = field(default=())     # countries it is automated in
-
-    @property
-    def created_in_browserstack(self) -> bool:
-        return self.ident.upper().startswith("TC-")
-
-    @property
-    def counted(self) -> bool:
-        """In the regression baseline: tagged, and not deprecated."""
-        return self.regression and not self.deprecated
 
 
 def _values(raw: Any) -> list[str]:
@@ -257,9 +411,8 @@ def _shape(raw_cases: list[dict], names: Iterable[str]) -> str:
 
 
 def _token(raw: str) -> str:
-    """A country token in ONE spelling.  The two fields write some of them
-    differently ("TPS UK" where a case applies, "TPSUK" where it is automated),
-    and an unmatched spelling would read as not automated."""
+    """A country token in ONE spelling: some are written both ways ("TPS UK",
+    "TPSUK"), and one not recognised would read as no Business Unit of ours."""
     compact = "".join(raw.split()).upper()
     return _SPELLING.get(compact, compact)
 
@@ -284,35 +437,30 @@ def parse(case: dict) -> Case:
         status=next(iter(_values(cf.get(F_STATUS.lower()))), ""),
         regression=any(t in tags for t in _REGRESSION_TAGS),
         deprecated=_truthy(cf.get(F_DEPRECATED.lower())),
-        big_flag=_truthy(cf.get(F_BIG_FLAG.lower())),
-        applies=_tokens(cf.get(F_APPLIES.lower())),
-        covered=_tokens(cf.get(F_COVERED.lower())))
+        applies=_tokens(cf.get(F_APPLIES.lower())))
 
 
 def _check_readable(cases: list[Case], raw_cases: list[dict] | None = None) -> None:
-    """Refuse a reply that carries none of what the figures are made of.  A field
-    renamed in BrowserStack would otherwise read as "nothing is automated"."""
+    """Refuse a reply that carries none of what is compared with the plan.  A field
+    renamed in BrowserStack would otherwise read as "every case disagrees"."""
     missing = [name for name, seen in (
         (F_STATUS, any(c.status for c in cases)),
         ("an Automated status", any(is_automated(c) for c in cases)),
-        ("the API case type", any(c.type == "api" for c in cases)),
         (F_APPLIES, any(c.applies for c in cases)),
-        (F_COVERED, any(c.covered for c in cases)),
         ("the big_regr tags", any(c.regression for c in cases))) if not seen]
     if missing:
         raise BrowserStackError(
             f"BrowserStack returned {len(cases):,} cases but none with "
-            f"{', '.join(missing)}. Nothing is shown rather than counted as zero: a field "
-            f"may have been renamed, or the API does not return it."
-            + (f" [{_shape(raw_cases, [m for m in missing if m in (F_STATUS, F_APPLIES, F_COVERED)])}]"
+            f"{', '.join(missing)}: a field may have been renamed, or the API does not "
+            f"return it."
+            + (f" [{_shape(raw_cases, [m for m in missing if m in (F_STATUS, F_APPLIES)])}]"
                if raw_cases else ""))
 
 
 # What is kept of a case: the steps and descriptions are most of the payload and
 # nothing here shows them.
 _KEPT = ("identifier", "title", "folder_id", "case_type", "priority", "tags")
-_KEPT_FIELDS = tuple(f.lower() for f in (F_STATUS, F_APPLIES, F_COVERED, F_DEPRECATED,
-                                         F_BIG_FLAG))
+_KEPT_FIELDS = tuple(f.lower() for f in (F_STATUS, F_APPLIES, F_DEPRECATED))
 
 
 def _slim(case: dict) -> dict:
@@ -369,20 +517,7 @@ def load() -> tuple[list[Case], float]:
 # ── the folders ───────────────────────────────────────────────────────────────
 # A case names its folder by id only, and the API lists one level at a time: the
 # tree is one request per folder that has sub-folders (27 of 127, 2026-12-22).
-# A few at once: the documented limit is 300 a minute.
-_FOLDER_WORKERS = 6
 _MAX_FOLDERS = 2000
-
-
-def _children(path: str) -> list[dict]:
-    """Every folder *path* lists, over its pages."""
-    found: list[dict] = []
-    page: int | None = 1
-    while page and len(found) < _MAX_FOLDERS:
-        payload = _get(path, {"p": page, "page_size": _PAGE_SIZE})
-        found += payload.get("folders") or []
-        page = (payload.get("info") or {}).get("next")
-    return found
 
 
 @st.cache_data(ttl=DAY_TTL, show_spinner=False)
@@ -390,15 +525,15 @@ def _fetch_folders() -> dict[int, dict]:
     """{folder id: {"name", "parent_id"}} for the whole project."""
     root = f"/api/v2/projects/{PROJECT}/folders"
     out: dict[int, dict] = {}
-    level = _children(root)
-    with ThreadPoolExecutor(max_workers=_FOLDER_WORKERS) as pool:
+    level = _listed(root, "folders")
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
         while level and len(out) < _MAX_FOLDERS:
             fresh = [f for f in level if int(f["id"]) not in out]      # never round in circles
             out |= {int(f["id"]): {"name": str(f.get("name") or ""),
                                    "parent_id": f.get("parent_id")} for f in fresh}
             nested = [int(f["id"]) for f in fresh if f.get("sub_folders_count")]
             level = [f for got in pool.map(
-                lambda i: _children(f"{root}/{i}/sub-folders"), nested) for f in got]
+                lambda i: _listed(f"{root}/{i}/sub-folders", "folders"), nested) for f in got]
     if not out:
         raise BrowserStackError(f"BrowserStack returned no folder for project {PROJECT}.")
     return out
@@ -419,12 +554,11 @@ def folder_paths() -> dict[int, str]:
 
 
 # ── the services ──────────────────────────────────────────────────────────────
-# BrowserStack has no "service" field: the folder a case is in says it.  The names are
-# those of the automation plan (Confluence, "NEXTGEN TEST Automation: Useful
-# Information…", page 5610668174), the first pattern that matches the folder's path.
-# "Store Locator" is the plan's Store Service, and its folder "Redesign - MVP2" the
-# plan's Redesign: same tasks, same two Business Units.
-_SERVICES: tuple[tuple[str, str], ...] = (
+# The service of a case that is in no run: BrowserStack has no field for it, the folder
+# says it.  The names are those of the automation plan (Confluence, "NEXTGEN TEST
+# Automation: Useful Information…", page 5610668174), the first pattern that matches the
+# folder's path.  "Store Locator" is the plan's Store Service.
+_FOLDER_SERVICES: tuple[tuple[str, str], ...] = (
     (r"store locator.*backoffice", "Unified Backoffice"),
     (r"store locator.*redesign", "Store Service Redesign"),
     (r"store locator.*mvp ?2", "Store Service MVP2"),
@@ -437,139 +571,53 @@ _SERVICES: tuple[tuple[str, str], ...] = (
     (r"nextgen importer", "Importer"),
     (r"\bciam\b", "CIAM"),
 )
-SERVICE_NAMES = tuple(name for _pattern, name in _SERVICES)
 NO_SERVICE = "No folder"
 # Folders that hold services without being one.
 _CONTAINER_RE = re.compile(r"\bbaseline$|^nextgenification$", re.IGNORECASE)
 
 
 def service_of(path: str) -> str:
-    """The service a folder belongs to.  One the plan does not name keeps its folder's
-    name: a new service is a new row, never a case lost or filed under another."""
-    for pattern, name in _SERVICES:
+    """The service a folder belongs to; one without a pattern keeps its folder's name."""
+    for pattern, name in _FOLDER_SERVICES:
         if re.search(pattern, path, re.IGNORECASE):
             return name
     return next((p for p in path.split(" > ") if p and not _CONTAINER_RE.search(p)), NO_SERVICE)
 
 
-def _areas(paths: Mapping[int, str]) -> dict[int, str]:
-    """{folder id: "Store Service MVP1 > NextGen Store Locator API tests > Error
-    handling"}: the service first, then what tells its folders apart — the folders
-    they all share would only repeat its name."""
-    parts = {fid: path.split(" > ") for fid, path in paths.items()}
-    by_service: dict[str, list[int]] = {}
-    for fid, path in paths.items():
-        by_service.setdefault(service_of(path), []).append(fid)
-    return {fid: " > ".join([service, *parts[fid][len(os.path.commonprefix(
-                [parts[f] for f in fids])):]])
-            for service, fids in by_service.items() for fid in fids}
-
-
 # ── the figures ───────────────────────────────────────────────────────────────
-_AUTO = {v.lower() for v in AUTOMATED_VALUES}
-# The Backlog's own categories, by BrowserStack's status.
-_BY_STATUS = {"in progress": "in_progress", "to be updated": "to_be_updated",
-              "automation not applicable": "not_applicable"}
 DEVICE = "API"                # what the project tests; it has no desktop or mobile
+ROW_COLUMNS = ["bu", "service", "case_id", "country_label", "device", "category"]
+KNOWN_BUS = tuple(dict.fromkeys(_BU_OF_RUN.values()))
 
 
-def is_automated(case: Case) -> bool:
-    return case.status.lower() in _AUTO
+def _rows() -> pd.DataFrame:
+    """`counted` in the shape of the Website's baseline.  A run is a Business Unit's,
+    not a country's, so there is no country to show."""
+    return counted().assign(country_label="", device=DEVICE)[ROW_COLUMNS]
 
 
-def _category(case: Case, here: bool) -> str:
-    """What one (case, country) is.  *here*: the case is automated in this very
-    country.  Automated only elsewhere is Partially Automated: a script exists and
-    has to be extended, not written."""
-    if is_automated(case):
-        return "automated" if here else "partially_automated"
-    if not case.status:
-        return "unknown"
-    return _BY_STATUS.get(case.status.lower(), "backlog")
-
-
-_BU_OF_TOKEN = {
-    "KVN": "Kruidvat", "KVBE": "Kruidvat", "TP": "Trekpleister",
-    "IPXL NL": "ICI Paris XL", "IPXL BE": "ICI Paris XL", "IPXL LU": "ICI Paris XL",
-    "WTR": "Watsons Turkey", "WTR_SPR": "Watsons Turkey", "UA": "Watsons Ukraine",
-    "LV": "Drogas", "LT": "Drogas", "RU": "Drogas", "SD": "Superdrug", "SV": "Savers",
-    "TPS UK": "The Perfume Shop", "TPS IE": "The Perfume Shop",
-}
-KNOWN_BUS = tuple(dict.fromkeys(_BU_OF_TOKEN.values()))
-_ISO = {_token(t): iso for t, iso in ALL_COUNTRY_TOKENS.items()}
-
-
-def bu_of(token: str) -> str:
-    """The Business Unit of a country token, or "" when it is of none on this
-    dashboard."""
-    return _BU_OF_TOKEN.get(token, _BU_OF_TOKEN.get(token.removesuffix("_SPR"), ""))
-
-
-def _every_token(case: Case) -> list[str]:
-    """Every country *case* is about: where it applies, plus where it is automated
-    (a script that runs in a country nobody ticked is still a script)."""
-    return list(dict.fromkeys(case.applies + case.covered))
-
-
-def _countries(case: Case) -> list[str]:
-    """Those of the dashboard's Business Units."""
-    return [t for t in _every_token(case) if bu_of(t)]
-
-
-def elsewhere(case: Case) -> bool:
-    """Whether every country *case* states is of no Business Unit on this
-    dashboard.  Such a case is in no figure and in no list of things to complete;
-    the page says how many there are.  A case that states none is not one of them."""
-    return bool(_every_token(case)) and not _countries(case)
-
-
-ROW_COLUMNS = ["bu", "case_id", "country_label", "device", "category"]
-
-
-def baseline_rows(cases: Iterable[Case]) -> pd.DataFrame:
-    """One row per regression case and country it applies to, classified: the frame
-    the Website's baseline is.  Two codes of one country (Latvia's two locales) are
-    one row, automated if either is, as there."""
-    rows: dict[tuple[str, str, str], bool] = {}
-    by_id: dict[str, Case] = {}
-    for c in cases:
-        if not c.counted:
-            continue
-        by_id[c.ident] = c
-        for token in _countries(c):
-            key = (bu_of(token), c.ident, _ISO.get(token, token))
-            rows[key] = rows.get(key, False) or token in c.covered
-    return pd.DataFrame(
-        [(bu, ident, iso, DEVICE, _category(by_id[ident], here))
-         for (bu, ident, iso), here in rows.items()], columns=ROW_COLUMNS)
-
-
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
 def rows_by_bu() -> dict[str, pd.DataFrame]:
-    """{Business Unit: its classified rows}.  A failure to read raises, so it is
-    never what the cache keeps."""
-    rows = baseline_rows(load()[0])
+    """{Business Unit: its classified rows, with the service of each}."""
     return {str(bu): own.drop(columns="bu").reset_index(drop=True)
-            for bu, own in rows.groupby("bu", sort=False)}
+            for bu, own in _rows().groupby("bu", sort=False)}
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
 def rows_by_service() -> dict[str, pd.DataFrame]:
-    """{service: its classified rows, with the Business Unit of each}, the largest
-    first.  The very rows of `rows_by_bu`, cut the other way: the two tables add up to
-    the same total.  Raises when the folders cannot be read."""
-    cases, _read_at = load()
-    rows, paths = baseline_rows(cases), folder_paths()
-    service = {c.ident: service_of(paths.get(c.folder_id, "")) for c in cases}
-    groups = rows.groupby(rows["case_id"].map(service), sort=True)
-    return {str(name): own.reset_index(drop=True) for name, own in
-            sorted(groups, key=lambda g: -len(g[1]))}
+    """{service: its classified rows, with the Business Unit of each}, in the order of
+    SERVICES.  The very rows of `rows_by_bu`, cut the other way."""
+    groups = dict(iter(_rows().groupby("service")))
+    return {name: groups[name].drop(columns="service").reset_index(drop=True)
+            for name in SERVICE_NAMES if name in groups}
 
 
 def is_service(name: str) -> bool:
-    """Whether *name* — what the reader clicked — is a service and not a Business
-    Unit.  No read: a Business Unit is one of a list, everything else is a folder."""
-    return bool(name) and name not in KNOWN_BUS
+    """Whether *name* — what the reader clicked — is a service and not a Business Unit."""
+    return name in SERVICE_NAMES
+
+
+def _tests_of(name: str) -> pd.DataFrame:
+    rows = counted()
+    return rows[rows["service" if is_service(name) else "bu"].eq(name)].reset_index(drop=True)
 
 
 def rows_of(name: str) -> pd.DataFrame:
@@ -587,69 +635,116 @@ def _paths_or_none() -> dict[int, str]:
         return {}
 
 
+def _statuses_or_none() -> dict[str, str]:
+    """{case: its own Automation Status}, where that is a detail as well."""
+    try:
+        return {c.ident: c.status or "not set" for c in load()[0]}
+    except BrowserStackError:
+        logger.warning("Next Gen cases could not be read; going on without them")
+        return {}
+
+
 def evidence(name: str) -> pd.DataFrame:
-    """Every row of a Business Unit, or of a service, with the BrowserStack fields it
-    was decided by: what the window's tiles download."""
-    rows = rows_of(name)
-    if rows.empty:
+    """Every row of a Business Unit, or of a service, with the run and the result it was
+    decided by: what the window's tiles download."""
+    mine = _tests_of(name)
+    if mine.empty:
         return pd.DataFrame()
-    by_id = {c.ident: c for c in load()[0]}
-    paths = _paths_or_none()
-    out = rows.rename(columns={"case_id": "Case ID", "country_label": "Country",
-                               "bu": "Business Unit"})
-    mine = [by_id[i] for i in out["Case ID"]]
-    bus = list(out["Business Unit"]) if "Business Unit" in out else [name] * len(out)
-    return out.assign(**{
-        "Title": [c.title for c in mine],
-        "Automation Status": [c.status or "not set" for c in mine],
-        F_APPLIES: [", ".join(t for t in c.applies if bu_of(t) == bu)
-                    for c, bu in zip(mine, bus, strict=True)],
-        F_COVERED: [", ".join(t for t in c.covered if bu_of(t) == bu)
-                    for c, bu in zip(mine, bus, strict=True)],
-        "Type": [c.type for c in mine], "Priority": [c.priority for c in mine],
-        "Service": [service_of(paths[c.folder_id]) if c.folder_id in paths else ""
-                    for c in mine],
-        "Area": [paths.get(c.folder_id, "") for c in mine],
-        "BrowserStack Link": [case_url(c) for c in mine],
-        "_cat": out["category"],
-    }).drop(columns=["category", "device"])
+    paths, status = _paths_or_none(), _statuses_or_none()
+    return pd.DataFrame({
+        "Case ID": mine["case_id"], "Title": mine["title"],
+        "Business Unit": mine["bu"], "Service": mine["service"],
+        "Result in the plan": mine["result"], "Run": mine["run"], "Run name": mine["run_name"],
+        "Automation Status of the case": mine["case_id"].map(status).fillna("not read"),
+        "Type": mine["type"], "Priority": mine["priority"],
+        "Area": mine["folder_id"].map(paths).fillna(""),
+        "BrowserStack Link": mine["run_url"], "_cat": mine["category"]})
 
 
 def area_frame(name: str) -> pd.DataFrame:
-    """The regression cases of a Business Unit or of a service with the service and
-    the folder each is in, for the coverage by area."""
-    wanted = set(rows_of(name)["case_id"])
-    mine = [c for c in load()[0] if c.ident in wanted]
+    """The cases of a Business Unit or of a service with the service and the folder each
+    is in, for the coverage by area.  The service first, then what tells its folders
+    apart: the ones they all share would only repeat its name."""
+    mine = _tests_of(name).drop_duplicates("case_id")
     paths = folder_paths()
-    areas = _areas({f: paths[f] for f in {c.folder_id for c in mine} if f in paths})
-    return pd.DataFrame(
-        [(c.ident, areas.get(c.folder_id, NO_SERVICE), c.folder_id, folder_url(c.folder_id))
-         for c in mine],
-        columns=["case_id", "section_path", "section_id", "section_link"])
+    parts = mine["folder_id"].map(lambda f: paths.get(f, NO_SERVICE).split(" > "))
+    shared = {service: len(os.path.commonprefix(list(own)))
+              for service, own in parts.groupby(mine["service"])}
+    return pd.DataFrame({
+        "case_id": mine["case_id"],
+        "section_path": [" > ".join([service, *own[shared[service]:]])
+                         for service, own in zip(mine["service"], parts, strict=True)],
+        "section_id": mine["folder_id"], "section_link": mine["folder_id"].map(folder_url)})
 
 
-# ── what is missing in BrowserStack ───────────────────────────────────────────
-def to_complete(cases: Iterable[Case]) -> dict[str, list[Case]]:
-    """Cases the figures cannot count, or count only in part, by reason.  Nothing
-    is left out of a total without being listed here."""
-    live = [c for c in cases if not c.deprecated and not elsewhere(c)]
-    nowhere = [c for c in live if c.regression and not _countries(c)]
-
-    def not_applicable(c: Case) -> bool:
-        return _BY_STATUS.get(c.status.lower()) == "not_applicable"
-    return {
-        "no_country": [c for c in nowhere if not not_applicable(c)],
-        # Not to be automated: nobody owes them a country (32 of 37, 2026-12-22, and
-        # empty in TestRail before the move as well).
-        "na_no_country": [c for c in nowhere if not_applicable(c)],
-        "no_coverage": [c for c in live if c.regression and is_automated(c) and not c.covered],
-        "no_tag": [c for c in live if c.big_flag and not c.regression],
-        "no_verdict": [c for c in live if c.regression and _countries(c) and not c.status],
-        "no_status": [c for c in live if c.created_in_browserstack and not c.status
-                      and not c.regression],
-    }
+# ── where the plan and the cases do not say the same ──────────────────────────
+_AUTO = {v.lower() for v in AUTOMATED_VALUES}
+_NOT_APPLICABLE = "automation not applicable"
+_BU_OF_TOKEN = {
+    "KVN": "Kruidvat", "KVBE": "Kruidvat", "TP": "Trekpleister",
+    "IPXL NL": "ICI Paris XL", "IPXL BE": "ICI Paris XL", "IPXL LU": "ICI Paris XL",
+    "WTR": "Watsons Turkey", "WTR_SPR": "Watsons Turkey", "UA": "Watsons Ukraine",
+    "LV": "Drogas", "LT": "Drogas", "RU": "Drogas", "SD": "Superdrug", "SV": "Savers",
+    "TPS UK": "The Perfume Shop", "TPS IE": "The Perfume Shop",
+}
 
 
+def is_automated(case: Case) -> bool:
+    return case.status.lower() in _AUTO
+
+
+def bu_of(token: str) -> str:
+    """The Business Unit of a country token, or "" when it is of none on this
+    dashboard."""
+    return _BU_OF_TOKEN.get(token, _BU_OF_TOKEN.get(token.removesuffix("_SPR"), ""))
+
+
+def disagreements(name: str = "") -> pd.DataFrame:
+    """The counted tests whose case says otherwise: automated in the plan and not on the
+    case, or still to be done in the plan and automated on the case.  The figures follow
+    the plan; one of the two is out of date.  *name*: of one Business Unit or service."""
+    mine = _tests_of(name) if name else counted()
+    known = {c.ident: c for c in load()[0]}
+    mine = mine[mine["case_id"].isin(known) & mine["category"].ne("not_applicable")]
+    says = mine["case_id"].map(lambda i: is_automated(known[i])).astype(bool)
+    return mine.assign(status=mine["case_id"].map(lambda i: known[i].status or "not set"))[
+        says.ne(mine["category"].eq("automated"))].reset_index(drop=True)
+
+
+def outside_the_plan() -> pd.DataFrame:
+    """The regression cases of the counted services that could be automated and are in
+    none of the counted runs: in no figure, because the plan decides what is in it."""
+    every, paths = tests(), _paths_or_none()
+    held = set(every.loc[every["service"].ne(""), "case_id"])
+    other = every[every["service"].eq("")].drop_duplicates("case_id").set_index(
+        "case_id")["plan_name"].map(_name).to_dict()
+    rows = [{"case": c.ident, "url": case_url(c), "service": service, "title": c.title,
+             "automation status": c.status or "not set",
+             "elsewhere in the plan": other.get(c.ident, "no"),
+             "folder": paths.get(c.folder_id, "")}
+            for c in load()[0]
+            if c.regression and not c.deprecated and c.ident not in held
+            and c.status.lower() != _NOT_APPLICABLE
+            and (not c.applies or any(bu_of(t) for t in c.applies))
+            and (service := service_of(paths.get(c.folder_id, ""))) in SERVICE_NAMES]
+    return pd.DataFrame(rows)
+
+
+def disagreement_list() -> pd.DataFrame:
+    """`disagreements`, one line per case and result, with the runs it is about."""
+    found = disagreements()
+    if found.empty:
+        return pd.DataFrame()
+    by_id = {c.ident: c for c in load()[0]}
+    keys = ["service", "case_id", "title", "result", "status"]
+    return pd.DataFrame([
+        {"case": case, "url": case_url(by_id[case]), "service": service, "title": title,
+         "result in the plan": result, "status of the case": status,
+         "runs": ", ".join(sorted(own["bu"]))}
+        for (service, case, title, result, status), own in found.groupby(keys, sort=True)])
+
+
+# ── links ─────────────────────────────────────────────────────────────────────
 def project_url() -> str:
     return f"{BASE_URL}/projects/{PROJECT_WEB_ID}/test-cases"
 
@@ -663,70 +758,3 @@ def case_url(case: Case) -> str:
     """The case in BrowserStack: its folder, filtered on its ID.  The page of one
     case needs an internal number the API does not give."""
     return f"{folder_url(case.folder_id) or project_url()}?q={case.ident}"
-
-
-def unplaced(rows: pd.DataFrame) -> tuple[int, int]:
-    """(rows, cases) that read Partially only because the case says Automated and names
-    no country at all.  Said on the page: a service finished everywhere, whose cases do
-    not say where, reads 0%, and the figure alone would not tell why."""
-    if rows.empty:
-        return 0, 0
-    silent = {c.ident for c in load()[0] if is_automated(c) and not c.covered}
-    found = rows["case_id"][rows["case_id"].isin(silent)]
-    return len(found), found.nunique()
-
-
-def cases_frame(cases: Iterable[Case]) -> pd.DataFrame:
-    """*cases* as a table, each with a link to BrowserStack."""
-    paths = _paths_or_none()
-    return pd.DataFrame(
-        [{"case": c.ident, "url": case_url(c),
-          "service": service_of(paths[c.folder_id]) if c.folder_id in paths else "",
-          "title": c.title, "type": c.type,
-          "priority": c.priority, "automation status": c.status or "not set",
-          "applies to": ", ".join(_countries(c)) or "no country",
-          "automated in": ", ".join(t for t in c.covered if bu_of(t)) or "not stated"}
-         for c in cases])
-
-
-def probe_plan() -> list[str]:
-    """TEMPORARY, for `?debug=1`: what the public API says of test plan TP-132.  Names
-    and counts only; removed once the figures read the plan."""
-    root = f"/api/v2/projects/{PROJECT}"
-
-    def tests(d: dict) -> str:
-        found = d.get("test_cases") or []
-        seen: dict[str, int] = {}
-        for c in found:
-            seen[str(c.get("latest_status"))] = seen.get(str(c.get("latest_status")), 0) + 1
-        first = {k: str(v)[:60] for k, v in (found[0] if found else {}).items()
-                 if k not in ("description", "steps", "preconditions", "assignee")}
-        return f"{len(found)} tests, info {d.get('info')}, statuses {seen}, first {first}"
-
-    def some(d: dict) -> str:
-        found = d.get("test_plans") or d.get("sub_test_plans") or d.get("sub_plans") or []
-        return (f"keys {list(d)}, info {d.get('info')}, "
-                f"{[(p.get('identifier'), p.get('name'), str(p.get('test_runs_count'))) for p in found]}")
-
-    top = "/test-plans/TP-132"
-    out = []
-    for path, params, say in (
-            (top, {}, lambda d: f"links {d['test_plan'].get('links')} urls {d['test_plan'].get('urls')}"),
-            *((f"{top}/{tail}", {}, some) for tail in (
-                "sub-test-plans", "sub_test_plans", "sub-plans", "sub_plans", "test-plans",
-                "children", "subplans")),
-            ("/test-plans", {"parent_plan_id": "TP-132"}, some),
-            ("/test-plans", {"include_sub_plans": "true", "page_size": _PAGE_SIZE}, some),
-            ("/sub-test-plans", {}, some),
-            *((f"/test-plans/STP-{n}", {}, lambda d: str(
-                [d["test_plan"].get(k) for k in ("name", "parent_plan_id", "test_runs_count")]))
-              for n in (*range(427, 445),)),
-            ("/test-runs/TR-505/test-cases", {"page_size": _PAGE_SIZE}, tests),
-            ("/test-runs/TR-439/test-cases", {"page_size": _PAGE_SIZE}, tests)):
-        try:
-            # The page is public: no person's address on it.
-            out.append(re.sub(r"[\w.+-]+@[\w.-]+", "(address)",
-                              f"{path} {params}: {say(_get(root + path, params))}"))
-        except (BrowserStackError, KeyError, TypeError, ValueError) as exc:
-            out.append(f"{path} {params}: {type(exc).__name__} {exc}")
-    return out

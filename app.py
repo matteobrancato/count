@@ -68,8 +68,6 @@ def _report_timings(total: float) -> None:
         st.markdown(f"**Run timings** — {total:.2f}s total\n\n"
                     f"| section | seconds |\n|---|---:|\n{rows}")
         st.caption(nextgen_bs.setup_state())
-        for line in nextgen_bs.probe_plan() if nextgen_bs.configured() else []:
-            st.code(line, wrap_lines=True)
 
 
 # -------------------------------------------------------------------- header

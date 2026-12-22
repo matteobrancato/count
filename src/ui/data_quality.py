@@ -28,7 +28,7 @@ tab with a CSV download for the clean-up work.
 
 Scope-aware: checks 1 & 2 need country tokens, so they only produce findings for
 the Website; Mobile App (no country dimension) gets the others.  Next Gen has
-checks of its own, on BrowserStack's fields (`_scan_next_gen`).
+checks of its own: its plan against its cases (`_scan_next_gen`).
 """
 from __future__ import annotations
 
@@ -177,14 +177,10 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
 
 
 def _scan_next_gen() -> dict[str, pd.DataFrame]:
-    """What BrowserStack is missing for Next Gen's figures.  Not the TestRail checks:
-    the fields are others, and so is what goes wrong with them."""
-    cases, _read_at = nextgen_bs.load()
-    out = {f"ng_{reason}": nextgen_bs.cases_frame(found)
-           for reason, found in nextgen_bs.to_complete(cases).items()}
-    away = sum(1 for c in cases if c.counted and nextgen_bs.elsewhere(c))
-    out["elsewhere"] = pd.DataFrame([{"cases": away}] if away else [])
-    return out
+    """Where Next Gen's plan and its cases do not say the same.  Not the TestRail checks:
+    the figures come from the plan, so what can be wrong with them is there."""
+    return {"ng_disagree": nextgen_bs.disagreement_list(),
+            "ng_outside": nextgen_bs.outside_the_plan()}
 
 
 def _playwright_migration(raw: pd.DataFrame) -> pd.DataFrame:
@@ -419,23 +415,15 @@ _AFFECTS_FIGURES = [
     ("counted_dead", "Counted, from an area to be deleted",
      "Regression cases in a section named like 'to be deleted' or 'deprecated': "
      "they are in the figures until they are deleted or marked Deprecated."),
-    ("ng_no_country", "Regression cases in no figure",
-     "Tagged for the regression and still to be automated, but `multi_countries` is "
-     "empty: they are counted for nobody. Fill it in."),
-    ("ng_no_coverage", "Automated, but where is not stated",
-     "The status says Automated and Java Country Coverage is empty, so every row of the "
-     "case counts as Partially Automated. Filling it in raises the coverage."),
-    ("ng_no_verdict", "Regression cases without an Automation Status",
-     "Their rows are Unknown until the status is filled in."),
+    ("ng_disagree", "The plan and the case disagree",
+     f"The figures follow the result in {nextgen_bs.PLAN}; the case's own Automation Status "
+     f"says otherwise. One of the two is out of date: if it is the plan, the figure is wrong."),
 ]
 _HYGIENE = [
-    ("ng_na_no_country", "Not applicable, and without a country",
-     "Tagged for the regression, marked Automation not applicable, `multi_countries` "
-     "empty: in no figure, not even among the Not Applicable."),
-    ("ng_no_tag", "Big No-Regression ticked, but no big_regr tag",
-     "The figures read the tag: these cases are not in the regression."),
-    ("ng_no_status", "Created in BrowserStack without an Automation Status",
-     "Outside the regression, so no figure misses them yet."),
+    ("ng_outside", "Regression cases outside the plan",
+     f"In the folders of the services counted, tagged for the regression and not marked Not "
+     f"applicable, but in none of the runs counted of {nextgen_bs.PLAN}. The plan decides what "
+     f"is counted, so they are in no figure."),
     ("playwright_migration", "Playwright migration to finish",
      "Cases labelled `playwright` whose status fields disagree with the label: "
      "no automated status (so they count as Backlog, not Playwright), or a "

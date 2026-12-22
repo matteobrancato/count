@@ -84,15 +84,17 @@ too, for anyone who follows the main account's naming; the `MARTECH_…` name wi
 ### Next Gen, from BrowserStack
 
 Next Gen is the first project moved from TestRail to BrowserStack Test Management
-(project PR-182). **🧩 Next Gen** reads it there and counts it by the Website's rule:
-one row per case and country it applies to (`multi_countries`), automated where *Java
-Country Coverage* says so. `src/nextgen_bs.py` turns the cases into the frames the
-Website's baseline is made of, so the table, the Business Unit's window, the downloads
-and the coverage by area (BrowserStack's folders) are the same code. What BrowserStack
-is missing is under **Data quality**. *By Service* cuts the same rows by service: the
-folder says it, in the names of the automation plan (`_SERVICES`; a folder that matches
-none keeps its own name). It replaced the Microservices scope, which read
-the same project from TestRail, on 22 December 2026.
+(project PR-182). **🧩 Next Gen** counts test plan **TP-132**: a sub-plan per service, a
+run per Business Unit in each, one row per test of a run. Passed, Passed (stubbed) and
+Passed with issue are automated, Not Applicable is Not Applicable, the rest is still to be
+automated. `src/nextgen_bs.py` turns the plan into the frames the Website's baseline is
+made of, so the table, the Business Unit's window, the downloads and the coverage by area
+(BrowserStack's folders) are the same code. *By Service* cuts the same rows by service.
+
+The services counted are in `SERVICES`, by the identifier of their sub-plan: a service
+added to the plan is named under the table until it is added there. A sub-plan that is
+missing or empty is an error, never a lower total. The Automation Status of the cases
+decides nothing; where it contradicts the plan, **Data quality** lists the tests.
 
 It is **read-only** (the module can only issue GET requests) and offered only once both
 keys are in the secrets. Add, above any `[table]`:
@@ -211,7 +213,7 @@ never disagree with each other.
 | Scope | What's in the baseline | Device |
 |---|---|---|
 | 🌐 Website | cases labelled `big_regr_desktop` / `big_regr_mobile` | from the label (Desktop / Mobile) |
-| 🧩 Next Gen | the same labels, as BrowserStack tags | none: one row per case × country |
+| 🧩 Next Gen | the tests of BrowserStack's plan TP-132, for the services counted | none: one row per test, in the run of a Business Unit |
 | 📱 Mobile App | cases with Priority High (No Regression) or Highest (Smoke) | iOS and Android, in every market of the BU (case × platform × market) |
 
 Each baseline row is classified — first match wins:
@@ -436,8 +438,9 @@ test, then re-pin.
    creates both the Desktop and Mobile rules in one call; for Java BUs create a
    single `Rule` with `framework="java"`
 2. **Add its country tokens** to `ALL_COUNTRY_TOKENS` if they are new — this is
-   what tells a country of ours from an unknown code — and to `_BU_OF_TOKEN` in
-   `src/nextgen_bs.py`, which gives Next Gen's rows their BU
+   what tells a country of ours from an unknown code — and, in `src/nextgen_bs.py`, the
+   code its runs are named with to `_BU_OF_RUN`, which gives Next Gen's rows their BU, and
+   its countries to `_BU_OF_TOKEN`
 3. **Set `country_field_label` explicitly.** `_testim_pair()` defaults to
    "Testim Country Coverage", which is wrong for a BU that keeps its country in
    `multi_countries` — and the failure is silent: every TestIM case comes out
