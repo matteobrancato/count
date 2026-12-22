@@ -4,7 +4,7 @@ Output mirrors the manual "coverage_outputs_<BU>.xlsx" Chiara produces:
   * Section names normalised by auto-stripping dominant "container roots"
     (e.g. "SD" or "WTR > Root") so the rows match the Excel "Main Category".
   * One column per device the automated rows are on — Desktop and Mobile, iOS
-    and Android for the Mobile App, API for Microservices — counting EXPANDED
+    and Android for the Mobile App, API for Next Gen — counting EXPANDED
     rows: a case automated for both devices counts twice.
   * Coverage % on the baseline view divides EXPANDED ROWS, reusing the Backlog
     tab's own classified frame — so both tabs report one number for a BU, by
@@ -47,6 +47,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from .. import nextgen_bs
 from .. import testrail_client as tr
 from ..bu_rules import (
     ALL_RULES,
@@ -119,8 +120,8 @@ _DEVICE_ORDER = ("Desktop", "Mobile", "iOS", "Android", "API", "Unspecified")
 def _devices_in(rows: pd.DataFrame) -> list[str]:
     """The devices the rows are on, in the usual order.  Everything that was not
     Desktop or Mobile used to be added up as "Unspecified": the Mobile App table
-    read Desktop 0, Mobile 0, Unspecified 54, and Microservices filed every API
-    test there — a device TestRail states, under a label that says it does not."""
+    read Desktop 0, Mobile 0, Unspecified 54, and every API test was filed
+    there — a device TestRail states, under a label that says it does not."""
     if rows.empty or "device" not in rows.columns:
         return []
     found = {str(d) for d in rows["device"].dropna().unique()}
@@ -226,8 +227,8 @@ def _coverage_table(
 
     chain = _detect_container_chain(non_dep["section_path"])
 
-    keep = ["case_id", "section_path"] + [c for c in ("section_id", "suite_id")
-                                          if c in non_dep.columns]
+    keep = ["case_id", "section_path"] + [
+        c for c in ("section_id", "suite_id", "section_link") if c in non_dep.columns]
     work = non_dep[keep].copy()
     work["section"] = work["section_path"].fillna("").map(
         lambda p: _section_for_path(p, chain, depth_offset)
@@ -244,6 +245,8 @@ def _coverage_table(
                  "_section_id": ("section_id", "first")}
     if "suite_id" in work.columns:
         aggs["_suite_id"] = ("suite_id", "first")
+    if "section_link" in work.columns:
+        aggs["_link"] = ("section_link", "first")
 
     grouped = work.groupby("section", dropna=False).agg(**aggs).reset_index()
     grouped["auto_unique"] = grouped["auto_unique"].astype(int)
@@ -317,6 +320,8 @@ def _section_urls(grouped: pd.DataFrame) -> pd.Series:
     sections get no link rather than a link to an arbitrary one of them.
     """
     blank = pd.Series([""] * len(grouped), index=grouped.index)
+    if "_link" in grouped.columns:             # Next Gen's rows bring their own
+        return grouped["_link"].where(grouped["_n_sections"] == 1, "")
     if "_section_id" not in grouped.columns or "_suite_id" not in grouped.columns:
         return blank
     try:
@@ -556,10 +561,6 @@ def _filter_to_bu_countries(
     every BU.  Returns (filtered, n_excluded); BUs without country filters are
     passed through untouched."""
     country_col = "multi_countries"
-    for r in rules_bu:
-        if getattr(r, "country_field_label", "multi_countries") == "custom_country_coverage":
-            country_col = "country_coverage"
-            break
     all_tokens: set[str] = set()
     for r in rules_bu:
         all_tokens.update(r.countries_filter or [])
@@ -734,6 +735,8 @@ def _render_coverage_section(
     # TestRail-folder trivia, not something a manager acts on.)
     display = cov.copy()
     dev_cols = [c for c in cov.columns if c.startswith("dev_")]
+    if dev_cols == ["dev_API"]:          # the whole of Automated, under a second name
+        dev_cols = []
     # Add a Total row at the bottom (matching the Excel format)
     total_row = pd.DataFrame([{
         "section":      "Total",
@@ -755,6 +758,7 @@ def _render_coverage_section(
         cols.append("section_url")
 
     auto_label = "Automated"
+    source = "BrowserStack" if scope == "next_gen" else "TestRail"
 
     st.dataframe(
         display[cols],
@@ -776,8 +780,8 @@ def _render_coverage_section(
                 auto_label, format="localized",
                 help="Sum of expanded rows per device.  Matches the Excel \"Total\" column."),
             "section_url":  st.column_config.LinkColumn(
-                "TestRail", width="small", display_text="open ↗",
-                help="Opens the section in TestRail.  Only rows that ARE one "
+                source, width="small", display_text="open ↗",
+                help=f"Opens the section in {source}.  Only rows that ARE one "
                      "section get a link: at a coarse granularity a row folds "
                      "several sections together, and the link would land on an "
                      "arbitrary one of them.  Raise the granularity for more "
@@ -823,6 +827,7 @@ _VIEW_OPTIONS = [_VIEW_REGR, _VIEW_SMOKE, _VIEW_PS, _VIEW_EXT, _VIEW_BOTH]
 # sanity name (one BU: 570 rows, 15.8%, on every one of them — 2026-11-10).
 # The Backlog offers the same runs (`backlog_tab.runs_for`).
 _VIEW_OPTIONS_MAPP = [_VIEW_REGR_MAPP, _VIEW_SMOKE]
+_VIEWS_BY_SCOPE = {"mobile_app": _VIEW_OPTIONS_MAPP, "next_gen": [_VIEW_REGR]}
 _VIEW_DEFAULT_INDEX = 0                                  # the baseline view
 
 # The sanity views: the label(s) that put a case in each (either of two, for
@@ -851,7 +856,7 @@ def start_on(scope: str, bu: str, run: str) -> None:
     """Have the Coverage of *bu* open on *run*, the one the reader is looking at.
     A run with no view of its own here (Small No-Regression) starts on the
     baseline, as it always did."""
-    options = _VIEW_OPTIONS_MAPP if scope == "mobile_app" else _VIEW_OPTIONS
+    options = _VIEWS_BY_SCOPE.get(scope, _VIEW_OPTIONS)
     view = next((v for v in options if v.split(" ", 1)[1] == run), options[0])
     st.session_state[f"cov_view_{scope}_{bu}"] = view
 
@@ -866,7 +871,7 @@ def _view_controls(scope: str, bu_choice: str) -> tuple[str, int]:
     (scope, BU), so it persists when the view changes.  The shared-suite
     exclusion note rides along the per-view description caption below.
     """
-    options = _VIEW_OPTIONS_MAPP if scope == "mobile_app" else _VIEW_OPTIONS
+    options = _VIEWS_BY_SCOPE.get(scope, _VIEW_OPTIONS)
     view_key = f"cov_view_{scope}_{bu_choice}"
     # A view this scope no longer offers (kept from before it was withdrawn)
     # must not reach the radio.
@@ -876,7 +881,8 @@ def _view_controls(scope: str, bu_choice: str) -> tuple[str, int]:
         # Seeded, not given as `index`: `start_on` may have set the key before the
         # widget exists, and a widget with both is a warning on every run.
         st.session_state.setdefault(view_key, options[_VIEW_DEFAULT_INDEX])
-        view = choice.pick("Coverage view", options, key=view_key)
+        view = (options[0] if len(options) == 1            # nothing to choose from
+                else choice.pick("Coverage view", options, key=view_key))
         with st.container(key="cov_gran_row", horizontal=True,
                           vertical_alignment="center", gap="small"):
             st.markdown(
@@ -891,7 +897,30 @@ def _view_controls(scope: str, bu_choice: str) -> tuple[str, int]:
     return view, int(depth)
 
 
+def _nextgen_coverage(bu: str) -> None:
+    """Next Gen's coverage by area: BrowserStack's folders where the others have
+    TestRail's sections, over the very rows the Backlog counts."""
+    try:
+        with st.spinner("Reading the folders from BrowserStack…"):
+            rows, cases = nextgen_bs.rows_by_bu().get(bu), nextgen_bs.area_frame(bu)
+    except nextgen_bs.BrowserStackError as exc:
+        logger.warning("Next Gen's folders could not be read: %s", exc)
+        st.error(f"BrowserStack's folders could not be read: {exc}")
+        return
+    if rows is None or rows.empty:
+        st.info(f"No regression case of **{bu}** in Next Gen.")
+        return
+    _view, depth_offset = _view_controls("next_gen", bu)
+    expanded = rows.merge(cases[["case_id", "section_path"]], on="case_id", how="left")
+    automated = expanded[expanded["category"] == "automated"]
+    _render_coverage_section(cases, automated, set(automated["case_id"]), scope="next_gen",
+                             depth_offset=depth_offset, show_target=True, expanded=expanded)
+
+
 def _coverage_for(scope: str, bu_choice: str) -> None:
+    if scope == "next_gen":
+        _nextgen_coverage(bu_choice)
+        return
     # Mobile App is not pre-warmed (deferred from the start-up download): the
     # first visit fetches its 7 suites live — show an honest spinner for that
     # one-time wait.  Warm visits fall through instantly.

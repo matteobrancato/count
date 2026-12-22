@@ -2,7 +2,7 @@
 
 One control, drawn once by app.py inside the top bar next to the title:
 
-    (•) 🌐 Website   ( ) 📱 Mobile App   ( ) 🧩 Microservices   ( ) 🎯 Martech
+    (•) 🌐 Website   ( ) 📱 Mobile App   ( ) 🧩 Next Gen   ( ) 🎯 Martech
 
 The Business Unit is no longer picked here.  It is picked where the BUs are
 listed — a click on a row of the Backlog table opens that BU's window — and the
@@ -31,26 +31,31 @@ _BU_ORDER = [
 _SCOPE_LABELS = {
     "website":    "🌐 Website",
     "mobile_app": "📱 Mobile App",
-    "next_gen":   "🧩 Microservices",
-    "next_gen_bs": "🧩 Next Gen (beta)",
+    "next_gen":   "🧩 Next Gen",
     "martech":    "🎯 Martech",
 }
 
 
+# Links shared while Next Gen was a beta beside the scope it replaced.
+_OLD_NAMES = {"next_gen_bs": "next_gen"}
+
+
 def scopes_available() -> list[str]:
     """The scopes the rules define, then the two with a source of their own, each
-    once its API key is in the secrets: Next Gen read from BrowserStack (beta,
-    next to the Microservices it may one day replace — see `nextgen_bs`) and
-    Martech, one plan on another TestRail instance (see `martech`)."""
+    once its API key is in the secrets: Next Gen, read from BrowserStack (see
+    `nextgen_bs`), and Martech, one plan on another TestRail instance (see
+    `martech`)."""
     present = {r.scope for r in ALL_RULES}
-    scopes = [s for s in ("website", "mobile_app", "next_gen") if s in present]
-    return (scopes + (["next_gen_bs"] if nextgen_bs.configured() else [])
+    scopes = [s for s in ("website", "mobile_app") if s in present]
+    return (scopes + (["next_gen"] if nextgen_bs.configured() else [])
             + (["martech"] if martech.configured() else []))
 
 
 def bus_for_scope(scope: str) -> list[str]:
     if scope == "martech":
         return [b for b in _BU_ORDER if b in martech.KNOWN_BUS]
+    if scope == "next_gen":
+        return [b for b in _BU_ORDER if b in nextgen_bs.KNOWN_BUS]
     bus = {r.bu for r in ALL_RULES if r.scope == scope}
     ordered = [b for b in _BU_ORDER if b in bus]
     return ordered + sorted(b for b in bus if b not in ordered)
@@ -69,7 +74,7 @@ def _seed_from_url() -> None:
     st.session_state["_url_seeded"] = True
     try:
         params = st.query_params
-        scope = params.get("scope")
+        scope = _OLD_NAMES.get(params.get("scope"), params.get("scope"))
         if scope in _SCOPE_LABELS and scope in scopes_available():
             st.session_state["global_scope"] = _SCOPE_LABELS[scope]
         else:

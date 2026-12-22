@@ -1,8 +1,8 @@
 """A scope shows its own numbers, or says it has none.
 
 Found on the live app on 2026-11-10, none of them caught by a test:
-- Microservices on Production Sanity listed the WEBSITE BUs, under the
-  Microservices heading: the table fell back to every scope's rows "so it is
+- a scope with no Production Sanity listed the WEBSITE BUs, under its own
+  heading: the table fell back to every scope's rows "so it is
   never blank";
 - Mobile App on Production Sanity / Extended did the same, its sanity runs
   never having been built;
@@ -47,15 +47,15 @@ def _render(scope: str, rows_scope: str):
 
 class TestAScopeNeverShowsAnothersRows:
     def test_an_empty_scope_says_so_instead_of_borrowing_rows(self):
-        at = _render("next_gen", "Website")
+        at = _render("mobile_app", "Website")
         assert not at.exception, at.exception
         drawn = " ".join(m.value for m in at.markdown)
-        assert "Drogas" not in drawn, "a Website BU was drawn under Microservices"
+        assert "Drogas" not in drawn, "a Website BU was drawn under another scope"
         assert any("No Big No-Regression rows for" in i.value for i in at.info)
 
     def test_a_scope_with_rows_still_draws_them(self):
         """The control: the same harness does see the row when it belongs."""
-        at = _render("next_gen", "Microservices")
+        at = _render("mobile_app", "Mobile App")
         assert not at.exception, at.exception
         assert "Drogas" in " ".join(m.value for m in at.markdown)
 
@@ -64,7 +64,7 @@ class TestTheMobileAppOffersOnlyWhatItDefines:
     def test_no_sanity_run_on_the_mobile_app(self):
         assert bl.runs_for("mobile_app") == [bl.RUN_BIG, bl.RUN_SMALL, bl.RUN_SMOKE]
         assert bl.runs_for("website") == bl.RUNS
-        assert bl.runs_for("next_gen") == bl.RUNS
+        assert bl.runs_for("next_gen") == [bl.RUN_BIG]
 
     def test_no_sanity_view_on_the_mobile_app(self):
         sanity = set(coverage_tab._SANITY_VIEWS)

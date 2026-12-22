@@ -81,13 +81,16 @@ MARTECH_TESTRAIL_API_KEY = "..."        # generated on aswatson.testrail.io (My 
 `TESTRAIL_API_KEY_MARTECH`, `TESTRAIL_USER_MARTECH` and `TESTRAIL_URL_MARTECH` are read
 too, for anyone who follows the main account's naming; the `MARTECH_…` name wins if both exist.
 
-### Next Gen (beta), from BrowserStack
+### Next Gen, from BrowserStack
 
-Next Gen is the first project moved from TestRail to BrowserStack Test Management.
-**🧩 Next Gen (beta)** reads it there (project PR-182), next to **Microservices**, which
-still reads TestRail and is unchanged. It is a test section: it shows the figures twice,
-with the Microservices rule and counting every country a case applies to, until one of
-the two is chosen, and lists what is missing in BrowserStack.
+Next Gen is the first project moved from TestRail to BrowserStack Test Management
+(project PR-182). **🧩 Next Gen** reads it there and counts it by the Website's rule:
+one row per case and country it applies to (`multi_countries`), automated where *Java
+Country Coverage* says so. `src/nextgen_bs.py` turns the cases into the frames the
+Website's baseline is made of, so the table, the Business Unit's window, the downloads
+and the coverage by area (BrowserStack's folders) are the same code. What BrowserStack
+is missing is under **Data quality**. It replaced the Microservices scope, which read
+the same project from TestRail, on 22 December 2026.
 
 It is **read-only** (the module can only issue GET requests) and offered only once both
 keys are in the secrets. Add, above any `[table]`:
@@ -109,7 +112,7 @@ in the app — sections read it via `global_filter.current()` and never render t
 own:
 
 ```
-[ 🌐 Website | 📱 Mobile App | 🧩 Microservices | 🧩 Next Gen (beta) | 🎯 Martech ]
+[ 🌐 Website | 📱 Mobile App | 🧩 Next Gen | 🎯 Martech ]
 ```
 
 The Business Unit is not picked there: it is the one whose row was last clicked in
@@ -158,13 +161,12 @@ app.py                      Streamlit entry point: credential gate, top bar
 │   ├── automation_save.py  Automation save: coefficient × configurations
 │   ├── martech.py          Martech: the backlog plan on the second TestRail
 │   │                       instance — own session and pacing, status counts → BUs
-│   ├── nextgen_bs.py       Next Gen (beta) read from BrowserStack — GET only
+│   ├── nextgen_bs.py       Next Gen read from BrowserStack — GET only
 │   └── ui/
 │       ├── global_filter.py  Scope switch + the BU last opened, shareable via URL
 │       ├── choice.py         The one pick-one control: a row of radio buttons
 │       ├── bu_popup.py       The Business Unit window and the click that opens it
 │       ├── martech_tab.py    Martech's table and BU window
-│       ├── nextgen_bs_tab.py The Next Gen (beta) section
 │       ├── isolation.py      Keeps one failing section from blanking the rest
 │       ├── backlog_tab.py    Backlog tab
 │       ├── coverage_tab.py   Coverage tab
@@ -207,7 +209,7 @@ never disagree with each other.
 | Scope | What's in the baseline | Device |
 |---|---|---|
 | 🌐 Website | cases labelled `big_regr_desktop` / `big_regr_mobile` | from the label (Desktop / Mobile) |
-| 🧩 Microservices | the same labels on API-type cases | `API` |
+| 🧩 Next Gen | the same labels, as BrowserStack tags | none: one row per case × country |
 | 📱 Mobile App | cases with Priority High (No Regression) or Highest (Smoke) | iOS and Android, in every market of the BU (case × platform × market) |
 
 Each baseline row is classified — first match wins:
@@ -365,7 +367,7 @@ The app opens at `http://localhost:8501`.
 python -m src.static_export
 ```
 
-Writes `exports/<YYYY-MM-DD>/index.html`: Website, Mobile App and Microservices,
+Writes `exports/<YYYY-MM-DD>/index.html`: Website, Mobile App and Next Gen (with its keys),
 every run, the All-BU table and each BU's detail with country and device
 selectors. HTML, CSS and JavaScript are inline, nothing is loaded from the
 network, and every figure sits in one `const DATA = {...}` block taken from
@@ -432,7 +434,8 @@ test, then re-pin.
    creates both the Desktop and Mobile rules in one call; for Java BUs create a
    single `Rule` with `framework="java"`
 2. **Add its country tokens** to `ALL_COUNTRY_TOKENS` if they are new — this is
-   what lets Microservices pick them up without a per-rule change
+   what tells a country of ours from an unknown code — and to `_BU_OF_TOKEN` in
+   `src/nextgen_bs.py`, which gives Next Gen's rows their BU
 3. **Set `country_field_label` explicitly.** `_testim_pair()` defaults to
    "Testim Country Coverage", which is wrong for a BU that keeps its country in
    `multi_countries` — and the failure is silent: every TestIM case comes out

@@ -794,6 +794,10 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     text-underline-offset: 3px;
     text-decoration-thickness: 2px;
 }}
+/* The scope as one, under its Business Units: set apart, and opening nothing. */
+.bl-summary tbody tr.total td {{ background: {c['canvas']}; border-top: 1px solid {c['border_2']}; }}
+.bl-summary.bl-clickable tbody tr.total {{ cursor: default; }}
+.bl-summary.bl-clickable tbody tr.total:hover td {{ background: {c['canvas']}; }}
 .bl-summary .strong {{ font-weight: 700; color: {c['ink']}; }}
 .bl-summary .mut {{ color: {c['muted']}; }}
 /* Backlog health, table-weight: the card's pill without its tinted background,

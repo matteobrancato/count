@@ -1,17 +1,23 @@
-"""Next Gen read from BrowserStack Test Management — a BETA section, on its own.
+"""Next Gen, read from BrowserStack Test Management.
 
-Next Gen is the first project moved from TestRail to BrowserStack (import of
-2026-11-30, project PR-182 "Microservices").  The Microservices scope still reads
-TestRail and is untouched by this module; this one exists next to it so the two
-can be compared before anything is switched over (Matteo, 2026-12-14: "crea una
-nuova sezione stub, non sovrascrivere quella attuale").
+The first project moved out of TestRail (import of 2026-11-30, project PR-182
+"Microservices").  It was a beta next to a Microservices scope that went on reading
+TestRail, frozen since the move, until 2026-12-22, when Matteo had that one removed
+and chose the rule for this one.
+
+THE RULE is the Website's: one row per case and country the case applies to
+(`multi_countries`), automated where Java Country Coverage says the script runs, and
+Coverage = automated rows over all of them.  The scope it replaced took its countries
+from Java Country Coverage alone, a field filled in once a case is automated: it
+measured what was done against itself, and read 95% on 122 of 520 cases.
 
 READ-ONLY by construction: the one function that talks to BrowserStack issues a
 GET, and there is no other.  The API key may be able to write; this code is not.
 
-Like Martech, nothing here touches the TestRail pipeline — own session, own
-limit, own caches — and nothing is fetched at start up: the project is read when
-somebody opens the section, in about nine requests.
+Like Martech, nothing here touches the TestRail pipeline — own session, own limit,
+own caches.  This module turns BrowserStack's cases into the same frames the Website's
+baseline is made of, so the table, the Business Unit's window, the downloads and the
+coverage by area are the Backlog's and Coverage's own, not a second version of them.
 
 Traps found while comparing the two tools, 2026-12-14:
 
@@ -19,7 +25,7 @@ Traps found while comparing the two tools, 2026-12-14:
   whose status is "Automated UAT" (96 of them).  The figures come from the custom
   field **Automation Status**, the one that came over from TestRail.
 * The cases created in BrowserStack (TC-…) have no Automation Status and no
-  country until somebody fills them in, so they are listed as work to do instead
+  country until somebody fills them in, so they are listed under Data quality instead
   of being silently left out.
 * A reply without the fields this module counts is an ERROR, never a table of
   zeros: a renamed field must not be able to turn into "0 automated".
@@ -31,6 +37,7 @@ import logging
 import re
 import time
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,8 +45,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from .bu_rules import ALL_COUNTRY_TOKENS, AUTOMATED_VALUES, filter_conditional_tokens
-from .freshness import DAY_TTL
+from .bu_rules import ALL_COUNTRY_TOKENS, AUTOMATED_VALUES
+from .freshness import DAY_TTL, computed_cache
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +123,7 @@ def setup_state() -> str:
     """What was found in the secrets, for `?debug=1`: NAMES only, never a value."""
     user, key = _credentials()
     names = ", ".join(sorted(_named(_all_secrets()))) or "none"
-    return (f"Next Gen (beta): username {'found' if user else 'MISSING'}, access key "
+    return (f"Next Gen: username {'found' if user else 'MISSING'}, access key "
             f"{'found' if key else 'MISSING'} · BrowserStack names in the secrets: {names}")
 
 
@@ -358,15 +365,64 @@ def load() -> tuple[list[Case], float]:
     return cases, data["read_at"]
 
 
-# ── the figures ───────────────────────────────────────────────────────────────
-AUTOMATED, PARTIALLY, BACKLOG = "Automated", "Partially Automated", "Backlog"
-IN_PROGRESS, TO_UPDATE, NOT_APPLICABLE = "In Progress", "To be Updated", "Not Applicable"
-UNKNOWN = "Unknown"
-CATEGORIES = (AUTOMATED, BACKLOG, IN_PROGRESS, PARTIALLY, TO_UPDATE, NOT_APPLICABLE, UNKNOWN)
+# ── the folders ───────────────────────────────────────────────────────────────
+# A case names its folder by id only, and the API lists one level at a time: the
+# tree is one request per folder that has sub-folders (27 of 127, 2026-12-22).
+# A few at once: the documented limit is 300 a minute.
+_FOLDER_WORKERS = 6
+_MAX_FOLDERS = 2000
 
+
+def _children(path: str) -> list[dict]:
+    """Every folder *path* lists, over its pages."""
+    found: list[dict] = []
+    page: int | None = 1
+    while page and len(found) < _MAX_FOLDERS:
+        payload = _get(path, {"p": page, "page_size": _PAGE_SIZE})
+        found += payload.get("folders") or []
+        page = (payload.get("info") or {}).get("next")
+    return found
+
+
+@st.cache_data(ttl=DAY_TTL, show_spinner=False)
+def _fetch_folders() -> dict[int, dict]:
+    """{folder id: {"name", "parent_id"}} for the whole project."""
+    root = f"/api/v2/projects/{PROJECT}/folders"
+    out: dict[int, dict] = {}
+    level = _children(root)
+    with ThreadPoolExecutor(max_workers=_FOLDER_WORKERS) as pool:
+        while level and len(out) < _MAX_FOLDERS:
+            fresh = [f for f in level if int(f["id"]) not in out]      # never round in circles
+            out |= {int(f["id"]): {"name": str(f.get("name") or ""),
+                                   "parent_id": f.get("parent_id")} for f in fresh}
+            nested = [int(f["id"]) for f in fresh if f.get("sub_folders_count")]
+            level = [f for got in pool.map(
+                lambda i: _children(f"{root}/{i}/sub-folders"), nested) for f in got]
+    if not out:
+        raise BrowserStackError(f"BrowserStack returned no folder for project {PROJECT}.")
+    return out
+
+
+def folder_paths() -> dict[int, str]:
+    """{folder id: "Baseline > Stock service > Swagger"}, the shape the coverage by
+    area reads TestRail's sections in."""
+    folders = _fetch_folders()
+
+    def path(fid: int | None) -> str:
+        names: list[str] = []
+        while fid in folders and len(names) < 50:
+            names.append(folders[fid]["name"].replace(" > ", " / ").strip())
+            fid = folders[fid]["parent_id"]
+        return " > ".join(reversed(names))
+    return {fid: path(fid) for fid in folders}
+
+
+# ── the figures ───────────────────────────────────────────────────────────────
 _AUTO = {v.lower() for v in AUTOMATED_VALUES}
-_BY_STATUS = {"in progress": IN_PROGRESS, "to be updated": TO_UPDATE,
-              "automation not applicable": NOT_APPLICABLE}
+# The Backlog's own categories, by BrowserStack's status.
+_BY_STATUS = {"in progress": "in_progress", "to be updated": "to_be_updated",
+              "automation not applicable": "not_applicable"}
+DEVICE = "API"                # what the project tests; it has no desktop or mobile
 
 
 def is_automated(case: Case) -> bool:
@@ -378,35 +434,10 @@ def _category(case: Case, here: bool) -> str:
     country.  Automated only elsewhere is Partially Automated: a script exists and
     has to be extended, not written."""
     if is_automated(case):
-        return AUTOMATED if here else PARTIALLY
+        return "automated" if here else "partially_automated"
     if not case.status:
-        return UNKNOWN
-    return _BY_STATUS.get(case.status.lower(), BACKLOG)
-
-
-# The Microservices map, minus The Perfume Shop UK: the field says "TPSUK" and the
-# rule knows only "TPSGB", so the Microservices scope drops those rows today.  They
-# stay dropped here, or the comparison would not be like for like.
-_LABEL_TODAY = {_token(t): lab for t, lab in ALL_COUNTRY_TOKENS.items()
-                if _token(t) != "TPS UK"}
-
-
-def same_rule_rows(cases: list[Case]) -> pd.DataFrame:
-    """The rows the Microservices scope would count if it read BrowserStack, its
-    quirks included — the like-for-like comparison with the section next door.
-
-    Countries come from Java Country Coverage alone, and two countries with the
-    same ISO code are one row; a case that is not of type API is Partially
-    Automated at best, because the automated rule admits API cases only; ICI's LU
-    counts only on Highest priority."""
-    rows = []
-    for c in cases:
-        if not c.counted:
-            continue
-        labels = {_LABEL_TODAY[t] for t in filter_conditional_tokens(c.covered, c.priority)
-                  if t in _LABEL_TODAY}
-        rows += [(c.ident, lab, _category(c, here=c.type == "api")) for lab in labels]
-    return pd.DataFrame(rows, columns=["Case", "Country", "Category"])
+        return "unknown"
+    return _BY_STATUS.get(case.status.lower(), "backlog")
 
 
 _BU_OF_TOKEN = {
@@ -416,6 +447,8 @@ _BU_OF_TOKEN = {
     "LV": "Drogas", "LT": "Drogas", "RU": "Drogas", "SD": "Superdrug", "SV": "Savers",
     "TPS UK": "The Perfume Shop", "TPS IE": "The Perfume Shop",
 }
+KNOWN_BUS = tuple(dict.fromkeys(_BU_OF_TOKEN.values()))
+_ISO = {_token(t): iso for t, iso in ALL_COUNTRY_TOKENS.items()}
 
 
 def bu_of(token: str) -> str:
@@ -442,64 +475,115 @@ def elsewhere(case: Case) -> bool:
     return bool(_every_token(case)) and not _countries(case)
 
 
-def every_country_rows(cases: list[Case]) -> pd.DataFrame:
-    """One row per regression case and country it applies to, automated or not."""
-    rows = [(c.ident, t, bu_of(t), _category(c, here=t in c.covered))
-            for c in cases if c.counted for t in _countries(c)]
-    return pd.DataFrame(rows, columns=["Case", "Country", "BU", "Category"])
+ROW_COLUMNS = ["bu", "case_id", "country_label", "device", "category"]
 
 
-def coverage(counts: dict[str, int] | pd.Series) -> float:
-    """Automated over every row, like the Coverage of the other sections."""
-    total = sum(int(counts.get(c, 0)) for c in CATEGORIES)
-    return round(100 * int(counts.get(AUTOMATED, 0)) / total, 1) if total else 0.0
+def baseline_rows(cases: Iterable[Case]) -> pd.DataFrame:
+    """One row per regression case and country it applies to, classified: the frame
+    the Website's baseline is.  Two codes of one country (Latvia's two locales) are
+    one row, automated if either is, as there."""
+    rows: dict[tuple[str, str, str], bool] = {}
+    by_id: dict[str, Case] = {}
+    for c in cases:
+        if not c.counted:
+            continue
+        by_id[c.ident] = c
+        for token in _countries(c):
+            key = (bu_of(token), c.ident, _ISO.get(token, token))
+            rows[key] = rows.get(key, False) or token in c.covered
+    return pd.DataFrame(
+        [(bu, ident, iso, DEVICE, _category(by_id[ident], here))
+         for (bu, ident, iso), here in rows.items()], columns=ROW_COLUMNS)
 
 
-def counts_of(rows: pd.DataFrame) -> dict[str, int]:
-    found = rows["Category"].value_counts()
-    return {c: int(found.get(c, 0)) for c in CATEGORIES}
+@computed_cache(ttl=DAY_TTL, show_spinner=False)
+def rows_by_bu() -> dict[str, pd.DataFrame]:
+    """{Business Unit: its classified rows}.  A failure to read raises, so it is
+    never what the cache keeps."""
+    rows = baseline_rows(load()[0])
+    return {str(bu): own.drop(columns="bu").reset_index(drop=True)
+            for bu, own in rows.groupby("bu", sort=False)}
 
 
-def summary(rows: pd.DataFrame, order: Iterable[str] = ()) -> pd.DataFrame:
-    """One line per Business Unit; *order* ranks them as the dashboard does."""
-    rank = {b: i for i, b in enumerate(order)}
-    out = []
-    for bu in sorted(rows["BU"].unique(), key=lambda b: (rank.get(b, len(rank)), b)):
-        mine = rows[rows["BU"] == bu]
-        counts = counts_of(mine)
-        out.append({"BU": bu, "Total": len(mine), **counts, "Coverage %": coverage(counts)})
-    return pd.DataFrame(out, columns=["BU", "Total", *CATEGORIES, "Coverage %"])
+def evidence(bu: str) -> pd.DataFrame:
+    """Every row of *bu* with the BrowserStack fields it was decided by: what the
+    window's tiles download."""
+    rows = rows_by_bu().get(bu)
+    if rows is None or rows.empty:
+        return pd.DataFrame()
+    by_id = {c.ident: c for c in load()[0]}
+    try:
+        paths = folder_paths()
+    except BrowserStackError:
+        logger.warning("Next Gen folders could not be read; the download goes without areas")
+        paths = {}
+    out = rows.rename(columns={"case_id": "Case ID", "country_label": "Country"})
+    mine = [by_id[i] for i in out["Case ID"]]
+    return out.assign(**{
+        "Title": [c.title for c in mine],
+        "Automation Status": [c.status or "not set" for c in mine],
+        F_APPLIES: [", ".join(t for t in c.applies if bu_of(t) == bu) for c in mine],
+        F_COVERED: [", ".join(t for t in c.covered if bu_of(t) == bu) for c in mine],
+        "Type": [c.type for c in mine], "Priority": [c.priority for c in mine],
+        "Area": [paths.get(c.folder_id, "") for c in mine],
+        "BrowserStack Link": [case_url(c) for c in mine],
+        "_cat": out["category"],
+    }).drop(columns=["category", "device"])
+
+
+def area_frame(bu: str) -> pd.DataFrame:
+    """*bu*'s regression cases with the folder each is in, for the coverage by area."""
+    rows = rows_by_bu().get(bu)
+    wanted = set() if rows is None else set(rows["case_id"])
+    paths = folder_paths()
+    return pd.DataFrame(
+        [(c.ident, paths.get(c.folder_id, ""), c.folder_id, folder_url(c.folder_id))
+         for c in load()[0] if c.ident in wanted],
+        columns=["case_id", "section_path", "section_id", "section_link"])
 
 
 # ── what is missing in BrowserStack ───────────────────────────────────────────
-def to_complete(cases: list[Case]) -> dict[str, list[Case]]:
+def to_complete(cases: Iterable[Case]) -> dict[str, list[Case]]:
     """Cases the figures cannot count, or count only in part, by reason.  Nothing
     is left out of a total without being listed here."""
-    live = [c for c in cases if not c.deprecated]
+    live = [c for c in cases if not c.deprecated and not elsewhere(c)]
+    nowhere = [c for c in live if c.regression and not _countries(c)]
+
+    def not_applicable(c: Case) -> bool:
+        return _BY_STATUS.get(c.status.lower()) == "not_applicable"
     return {
-        "Created in BrowserStack without an Automation Status":
-            [c for c in live if c.created_in_browserstack and not c.status],
-        "Regression case with no country at all":
-            [c for c in live if c.regression and not _countries(c)],
-        "Automated regression case with no Java Country Coverage":
-            [c for c in live if c.regression and is_automated(c) and not c.covered],
-        "Big No-Regression ticked but no big_regr tag":
-            [c for c in live if c.big_flag and not c.regression],
+        "no_country": [c for c in nowhere if not not_applicable(c)],
+        # Not to be automated: nobody owes them a country (32 of 37, 2026-12-22, and
+        # empty in TestRail before the move as well).
+        "na_no_country": [c for c in nowhere if not_applicable(c)],
+        "no_coverage": [c for c in live if c.regression and is_automated(c) and not c.covered],
+        "no_tag": [c for c in live if c.big_flag and not c.regression],
+        "no_verdict": [c for c in live if c.regression and _countries(c) and not c.status],
+        "no_status": [c for c in live if c.created_in_browserstack and not c.status
+                      and not c.regression],
     }
+
+
+def project_url() -> str:
+    return f"{BASE_URL}/projects/{PROJECT_WEB_ID}/test-cases"
+
+
+def folder_url(folder_id: int | None) -> str:
+    return (f"{BASE_URL}/projects/{PROJECT_WEB_ID}/folder/{folder_id}/test-cases"
+            if folder_id else "")
 
 
 def case_url(case: Case) -> str:
     """The case in BrowserStack: its folder, filtered on its ID.  The page of one
     case needs an internal number the API does not give."""
-    folder = f"/folder/{case.folder_id}" if case.folder_id else ""
-    return f"{BASE_URL}/projects/{PROJECT_WEB_ID}{folder}/test-cases?q={case.ident}"
+    return f"{folder_url(case.folder_id) or project_url()}?q={case.ident}"
 
 
-def cases_frame(cases: list[Case]) -> pd.DataFrame:
+def cases_frame(cases: Iterable[Case]) -> pd.DataFrame:
     """*cases* as a table, each with a link to BrowserStack."""
     return pd.DataFrame(
-        [{"Case": case_url(c), "Title": c.title, "Type": c.type, "Priority": c.priority,
-          "Automation Status": c.status or "—", "Applies to": ", ".join(_countries(c)) or "—",
-          "Automated in": ", ".join(c.covered) or "—"} for c in cases],
-        columns=["Case", "Title", "Type", "Priority", "Automation Status", "Applies to",
-                 "Automated in"])
+        [{"case": c.ident, "url": case_url(c), "title": c.title, "type": c.type,
+          "priority": c.priority, "automation status": c.status or "not set",
+          "applies to": ", ".join(_countries(c)) or "no country",
+          "automated in": ", ".join(t for t in c.covered if bu_of(t)) or "not stated"}
+         for c in cases])

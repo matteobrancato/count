@@ -49,8 +49,8 @@ are shown only once every leak of the release is analysed.
 
 # Plain-markdown methodology.  Written for a manager, not for an engineer.
 METHODOLOGY_MD = ("""
-**Where the data comes from** — everything is read from TestRail, once a day and
-with the same pipeline for every view, so the views always agree with each other.
+**Where the data comes from** — TestRail, and BrowserStack for Next Gen, read once a
+day and with the same pipeline for every view, so the views always agree with each other.
 **Deprecated cases are always excluded.**
 
 **Business Units & countries** — a BU runs in several countries. A case is
@@ -81,25 +81,28 @@ minus Blocked, On hold and N/A; *Merged* is **Passed**; *Backlog* is the rest of
 is in scope. *Progress* is merged ÷ in scope: the share of a backlog, **not a
 coverage**, so it is never compared with the 80% target. Martech is not in the Overview.
 
-**Next Gen (beta)** — the Next Gen project read from BrowserStack, where it moved on
-30 November 2026. A test section: its counting rule is not agreed yet, so its figures
-are not to be quoted, and they enter no other total. **Microservices** is a separate
-scope and still reads TestRail, where the project is no longer updated since that
-date: its figures are the last ones TestRail had, whatever the date of the load. Only
-a case with a Java Country Coverage has a country to count for, and most of its
-regression cases have none: the page says how many are counted.
+**Next Gen** — read from BrowserStack, where the project moved on 30 November 2026, and
+counted by the Website's rule: one row per case and country it applies to
+(`multi_countries`), automated where **Java Country Coverage** says the script runs. A
+case automated in some of its countries is Partially Automated in the others; one that
+is Automated with no country stated is Partially Automated everywhere, and is listed in
+Data quality. ICI's Luxembourg counts at every priority here. BrowserStack has no
+device, framework or Production Sanity for these cases, so neither has this page; the
+areas are its folders. (Until 22 December 2026 a "Microservices" scope read the same
+project from TestRail and counted only the countries already automated: its 95% and
+this figure do not measure the same thing.)
 
 **The baseline** (what the Backlog tab measures) — depends on the scope:
 
 | Scope | What's in the baseline | Device |
 |---|---|---|
 | 🌐 Website | cases labelled `big_regr_desktop` / `big_regr_mobile` | from the label (Desktop / Mobile) |
-| 🧩 Microservices | the same labels, on API-type cases | `API` (an API test has no desktop/mobile) |
+| 🧩 Next Gen | the same labels, as BrowserStack tags | none: one row per case × country |
 | 📱 Mobile App | cases with **Priority High** (No Regression) **or Highest** (Smoke) | **both** platforms, iOS and Android, in **every market** of the BU: one row per case × platform × market |
 
 The Mobile App baseline reads a case's status whatever its TestRail Type, and has
 no Production Sanity or Extended Production Sanity population: those runs are
-offered on the Website and Microservices only.
+offered on the Website only.
 
 **How each baseline row is classified**
 
@@ -202,8 +205,8 @@ visit of the day, and then served from cache for the rest of it, so every
 other visit is instant.  The "Updated …" label next to the tabs shows their
 real age; the ↻ next to it forces a reload at any time (it re-reads TestRail,
 so it takes a few minutes while TestRail limits its API).
-The Mobile App, Martech and the Next Gen beta are read later, the first time
-somebody opens them that day.
+The Mobile App is read later, the first time somebody opens it that day. Next Gen and
+Martech have a source, and a date, of their own.
 """.strip()
     .replace("@@LEAKAGE@@", _LEAKAGE_MD if features.LEAKAGE else ""))
 
@@ -251,7 +254,8 @@ METHODOLOGY_FOR_LLM = ("""
 - The BASELINE depends on scope:
     · Website      → cases labelled `big_regr_desktop` / `big_regr_mobile`;
                      device comes from the label (Desktop / Mobile).
-    · Microservices→ same labels on API-type cases; device is always "API".
+    · Next Gen     → same labels, as BrowserStack tags; no device: one row per case
+                     and country it applies to.
     · Mobile App   → cases with Priority High (No Regression) or Highest
                      (Smoke); every case counts on iOS AND Android in every
                      market of the BU (e.g. Drogas LV + LT: 4 rows per case).

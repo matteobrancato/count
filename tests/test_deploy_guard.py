@@ -96,8 +96,8 @@ def test_every_cache_is_either_downloaded_data_or_a_computed_number():
                   "_jira_issues", "stamp",
                   # Martech: one plan read from the second TestRail instance
                   "fetch_statuses", "_fetch_plan", "fetch_run_tests",
-                  # Next Gen (beta): the project read from BrowserStack
-                  "_fetch_raw"}
+                  # Next Gen: the project read from BrowserStack
+                  "_fetch_raw", "_fetch_folders"}
     found = set()
     for path in pathlib.Path("src").rglob("*.py"):
         found |= set(re.findall(r"@st\.cache_data\([^\n]*\)\ndef (\w+)",

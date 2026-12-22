@@ -101,7 +101,13 @@ class TestShareableLinks:
         st.session_state.clear()
 
     def test_url_selects_scope(self):
-        st.query_params = {"scope": "next_gen"}
+        st.query_params = {"scope": "mobile_app"}
+        gf._seed_from_url()
+        assert gf.current()[0] == "mobile_app"
+
+    def test_a_link_to_the_next_gen_beta_opens_next_gen(self, monkeypatch):
+        monkeypatch.setattr(gf.nextgen_bs, "configured", lambda: True)
+        st.query_params = {"scope": "next_gen_bs"}
         gf._seed_from_url()
         assert gf.current()[0] == "next_gen"
 
@@ -118,7 +124,7 @@ class TestShareableLinks:
         assert scope == "website" and bu in gf.bus_for_scope("website")
 
     def test_seeding_happens_once_and_never_fights_the_user(self):
-        st.query_params = {"scope": "next_gen"}
+        st.query_params = {"scope": "mobile_app"}
         gf._seed_from_url()
         st.session_state["global_scope"] = gf.scope_label("website")  # user clicks
         gf._seed_from_url()                                           # next rerun

@@ -6,9 +6,7 @@ their credibility in front of management:
 
   1. **Baseline cases with no country token** — big_regr-labelled cases whose
      country field matches no BU on their suite (the C4414081 class):
-     they are invisible in every BU's baseline.  The field is the one the
-     baseline reads: `multi_countries`, or Java Country Coverage for
-     Microservices.
+     they are invisible in every BU's baseline.
   2. **Unknown baseline rows** — rows whose status says automated but that are
      not attributed to the BU's automated set (or carry no status at all).
   3. **Counted, from an area to be deleted** — regression cases in a section named
@@ -29,7 +27,8 @@ adds ZERO TestRail calls.  Rendered as an expander at the bottom of the Backlog
 tab with a CSV download for the clean-up work.
 
 Scope-aware: checks 1 & 2 need country tokens, so they only produce findings for
-Website / Microservices; Mobile App (no country dimension) gets checks 3 & 4.
+the Website; Mobile App (no country dimension) gets the others.  Next Gen has
+checks of its own, on BrowserStack's fields (`_scan_next_gen`).
 """
 from __future__ import annotations
 
@@ -39,6 +38,7 @@ import re
 import pandas as pd
 import streamlit as st
 
+from .. import nextgen_bs
 from ..bu_rules import ALL_COUNTRY_TOKENS, ALL_RULES
 from ..freshness import DAY_TTL, computed_cache
 from .styles import section_title
@@ -69,8 +69,10 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
     The country-token checks (1 & 2) only make sense where cases carry country
     tokens — Mobile App has no country dimension, so for that scope only the
     suspicious-areas and unknown-rows checks run."""
-    from .backlog_tab import _load_scope, _pick_country_col
+    from .backlog_tab import COUNTRY_COL, _load_scope
 
+    if scope == "next_gen":
+        return _scan_next_gen()
     raw, _auto, rules = _load_scope(scope)   # raw is already non-deprecated
     out: dict[str, pd.DataFrame] = {}
 
@@ -81,11 +83,7 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
         suite_tokens.setdefault(r.suite_id, set()).update(r.countries_filter or [])
         suite_bus.setdefault(r.suite_id, set()).add(r.bu)
 
-    # The field the baseline takes its countries from.  This check read
-    # `multi_countries` for every scope: on Microservices, whose baseline reads
-    # Java Country Coverage, it reported 40 cases left out where there were 398.
-    country_col = _pick_country_col(rules)
-    has_cols = {"labels", country_col, "suite_id", "case_id"} <= set(raw.columns)
+    has_cols = {"labels", COUNTRY_COL, "suite_id", "case_id"} <= set(raw.columns)
     in_dead_area = (raw["section_path"].fillna("").str.contains(_SUSPICIOUS_AREA_RE)
                     if "section_path" in raw.columns
                     else pd.Series(False, index=raw.index))
@@ -98,18 +96,18 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
             if sub.empty:
                 continue
             # `toks=all_toks` binds the loop variable at definition time.
-            unmatched = sub[~sub[country_col].apply(
+            unmatched = sub[~sub[COUNTRY_COL].apply(
                 lambda mc, toks=all_toks: bool(_tokens(mc) & toks))]
             # A case whose every country is of no BU of this dashboard is not one to
             # fix: it is counted for the panel, never listed as a mistake.
-            away = unmatched[country_col].apply(
+            away = unmatched[COUNTRY_COL].apply(
                 lambda mc: bool(_tokens(mc)) and not _tokens(mc) & set(ALL_COUNTRY_TOKENS))
             elsewhere += int((away & unmatched["labels"].apply(_in_regression)).sum())
             unmatched = unmatched[~away]
             bus_lbl = " / ".join(sorted(suite_bus.get(sid, set())))
             # to_dict("records") instead of iterrows: shared suites can have
             # thousands of unmatched rows, and iterrows is ~100× slower.
-            cols = [c for c in ("case_id", "title", country_col,
+            cols = [c for c in ("case_id", "title", COUNTRY_COL,
                                 "labels", "url") if c in unmatched.columns]
             for row in unmatched[cols].to_dict("records"):
                 labels = row.get("labels")
@@ -117,7 +115,7 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
                     "case_id":         int(row["case_id"]),
                     "title":           str(row.get("title", ""))[:80],
                     "suite":           f"{sid} ({bus_lbl})",
-                    "countries":       ", ".join(sorted(_tokens(row.get(country_col))))
+                    "countries":       ", ".join(sorted(_tokens(row.get(COUNTRY_COL))))
                                        or "(empty)",
                     "url":             row.get("url", ""),
                 }
@@ -151,8 +149,6 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
     loader = bl._mapp_backlog_data if scope == "mobile_app" else bl._backlog_data
     _summary, expanded_by_bu, _auto_by_bu = loader()
     for (bu, bu_scope), exp in expanded_by_bu.items():   # bu_scope: don't shadow `scope`
-        # The payload holds the Website's BUs and Microservices together: without
-        # this, each listed the other's rows among its own findings.
         if bu_scope != scope:
             continue
         if not dead.empty:
@@ -177,6 +173,17 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
 
     out["playwright_migration"] = _playwright_migration(raw)
 
+    return out
+
+
+def _scan_next_gen() -> dict[str, pd.DataFrame]:
+    """What BrowserStack is missing for Next Gen's figures.  Not the TestRail checks:
+    the fields are others, and so is what goes wrong with them."""
+    cases, _read_at = nextgen_bs.load()
+    out = {f"ng_{reason}": nextgen_bs.cases_frame(found)
+           for reason, found in nextgen_bs.to_complete(cases).items()}
+    away = sum(1 for c in cases if c.counted and nextgen_bs.elsewhere(c))
+    out["elsewhere"] = pd.DataFrame([{"cases": away}] if away else [])
     return out
 
 
@@ -251,7 +258,6 @@ _R_NOT_AUTO      = "No status field carries an automated value"
 # rule.country_field_label → the raw_cases column holding it
 _COUNTRY_COL = {
     "multi_countries":          "multi_countries",
-    "custom_country_coverage":  "country_coverage",
     "Testim Country Coverage":  "testim_country_coverage",
 }
 
@@ -402,9 +408,9 @@ def _unknown_workbook(bu: str, scope: str):
 # (key, title, what it means).  First the ones that change a figure on the page.
 _AFFECTS_FIGURES = [
     ("baseline_no_token", "Regression cases in no figure",
-     "Labelled for the regression, but their country field (`multi_countries`; Java "
-     "Country Coverage on Microservices) matches no BU of the suite, so they are "
-     "counted nowhere. Fix the field in TestRail."),
+     "Labelled for the regression, but their country field (`multi_countries`) "
+     "matches no BU of the suite, so they are counted nowhere. Fix the field in "
+     "TestRail."),
     ("unknown_rows", "Unknown baseline rows",
      "The case is automated nowhere, yet no status explains it — an "
      "automated-looking value in a field this BU's rules do not read, "
@@ -413,8 +419,23 @@ _AFFECTS_FIGURES = [
     ("counted_dead", "Counted, from an area to be deleted",
      "Regression cases in a section named like 'to be deleted' or 'deprecated': "
      "they are in the figures until they are deleted or marked Deprecated."),
+    ("ng_no_country", "Regression cases in no figure",
+     "Tagged for the regression and still to be automated, but `multi_countries` is "
+     "empty: they are counted for nobody. Fill it in."),
+    ("ng_no_coverage", "Automated, but where is not stated",
+     "The status says Automated and Java Country Coverage is empty, so every row of the "
+     "case counts as Partially Automated. Filling it in raises the coverage."),
+    ("ng_no_verdict", "Regression cases without an Automation Status",
+     "Their rows are Unknown until the status is filled in."),
 ]
 _HYGIENE = [
+    ("ng_na_no_country", "Not applicable, and without a country",
+     "Tagged for the regression, marked Automation not applicable, `multi_countries` "
+     "empty: in no figure, not even among the Not Applicable."),
+    ("ng_no_tag", "Big No-Regression ticked, but no big_regr tag",
+     "The figures read the tag: these cases are not in the regression."),
+    ("ng_no_status", "Created in BrowserStack without an Automation Status",
+     "Outside the regression, so no figure misses them yet."),
     ("playwright_migration", "Playwright migration to finish",
      "Cases labelled `playwright` whose status fields disagree with the label: "
      "no automated status (so they count as Backlog, not Playwright), or a "
@@ -428,28 +449,18 @@ _HYGIENE = [
 
 
 def applies_to(scope: str) -> bool:
-    """Whether *scope* is one the rules cover.  Martech is not: it reads one plan
-    on another TestRail instance, with no case-level baseline to check.  Nor is
-    the Next Gen beta, which reads BrowserStack."""
-    return any(r.scope == scope for r in ALL_RULES)
-
-
-def cases_without_country(scope: str) -> int:
-    """How many regression cases of *scope* are in no figure because no country
-    can be read for them.  0 when the scan cannot say."""
-    try:
-        return len(_scan(scope)["baseline_no_token"])
-    except Exception:
-        logger.exception("Data-quality scan failed")
-        return 0
+    """Whether *scope* has checks: the ones the TestRail rules cover, and Next Gen,
+    with its own.  Martech has none: it reads one plan on another TestRail instance,
+    with no case-level baseline to check."""
+    return scope == "next_gen" or any(r.scope == scope for r in ALL_RULES)
 
 
 def _affecting(data: dict[str, pd.DataFrame]) -> int:
-    """The findings that change a figure: cases left out, cases counted that are to
-    be deleted, and Unknown rows (a row per BU in that frame, so its own count)."""
-    unknown = data.get("unknown_rows", pd.DataFrame())
-    return (len(data.get("baseline_no_token", ())) + len(data.get("counted_dead", ()))
-            + (int(unknown["rows"].sum()) if not unknown.empty else 0))
+    """The findings that change a figure.  Unknown rows are one line per BU in their
+    frame, so they bring a count of their own."""
+    return sum(int(df["rows"].sum()) if key == "unknown_rows" else len(df)
+               for key, _title, _desc in _AFFECTS_FIGURES
+               if (df := data.get(key)) is not None and not df.empty)
 
 
 def finding_count(scope: str = "website") -> int | None:
@@ -497,10 +508,6 @@ def _unknown_downloads(df: pd.DataFrame, scope: str) -> None:
 def render_body(scope: str = "website") -> None:
     """The panel contents WITHOUT a container, so the caller decides whether it
     lives in a popover (utility bar) or an expander."""
-    if scope == "next_gen_bs":
-        st.caption("These checks read the TestRail baseline. What is missing in "
-                   "BrowserStack is listed in the Backlog tab.")
-        return
     if not applies_to(scope):
         st.caption("These checks read the TestRail baseline. Martech has none: its "
                    "backlog is one plan, shown as it stands in the Backlog tab.")
@@ -516,7 +523,7 @@ def render_body(scope: str = "website") -> None:
         return
 
     if not any(len(df) for df in data.values()):
-        st.success("Nothing to fix in TestRail.")
+        st.success("Nothing to fix.")
         return
 
     frames_for_csv: list[pd.DataFrame] = []
@@ -530,13 +537,14 @@ def render_body(scope: str = "website") -> None:
             st.markdown(f"**{title}** · {n:,}")
             st.caption(desc)
             cfg = {"url": st.column_config.LinkColumn("Open", display_text="↗", width="small"),
+                   "case": st.column_config.TextColumn("Case"),
                    "case_id": st.column_config.NumberColumn("Case", format="%d"),
                    **{c: st.column_config.Column(c.replace("_", " ").capitalize())
-                      for c in df.columns if c not in ("url", "case_id", "bu")},
+                      for c in df.columns if c not in ("url", "case_id", "case", "bu")},
                    "bu": st.column_config.TextColumn("BU")}
             # The way into TestRail next to the case it opens: last, it was past the
             # panel's right edge.
-            lead = [c for c in ("bu", "case_id", "url") if c in df.columns]
+            lead = [c for c in ("bu", "case_id", "case", "url") if c in df.columns]
             st.dataframe(df, width="stretch", hide_index=True,
                          column_order=lead + [c for c in df.columns if c not in lead],
                          column_config={k: v for k, v in cfg.items() if k in df.columns})
@@ -549,7 +557,7 @@ def render_body(scope: str = "website") -> None:
                   else "Nothing changes a figure on this page", top=0)
     show(_AFFECTS_FIGURES)
     if not (away := data.get("elsewhere", pd.DataFrame())).empty:
-        st.caption(f"{int(away['cases'].iloc[0]):,} more regression cases of these suites are "
+        st.caption(f"{int(away['cases'].iloc[0]):,} more regression cases are "
                    f"only for countries of no Business Unit on this dashboard: not counted, "
                    f"and nothing to fix.")
     if any(not data.get(k, pd.DataFrame()).empty for k, _t, _d in _HYGIENE):
@@ -560,6 +568,6 @@ def render_body(scope: str = "website") -> None:
     st.download_button(
         "⬇ Clean-up list (CSV)",
         combined.to_csv(index=False).encode("utf-8"),
-        file_name=f"testrail_data_quality_{scope}.csv",
+        file_name=f"data_quality_{scope}.csv",
         mime="text/csv",
     )

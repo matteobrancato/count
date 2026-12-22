@@ -291,7 +291,7 @@ def get_bu_coverage(bu: str, _frames: dict | None = None) -> dict:
     prod_sanity: dict[str, Any] = {}
     try:
         from . import backlog_tab as bl
-        for scope_key in ("website", "next_gen"):
+        for scope_key in ("website",):
             exp = _run_frames(bl.RUN_BIG, scope_key, _frames).get((canonical, scope_key))
             if exp is None or exp.empty:
                 continue

@@ -343,7 +343,7 @@ class TestMartechScope:
         assert "martech" not in gf.scopes_available()
         monkeypatch.setattr(gf.martech, "configured", lambda: True)
         assert gf.scopes_available()[-1] == "martech"
-        assert gf.scopes_available()[:3] == ["website", "mobile_app", "next_gen"]
+        assert gf.scopes_available()[:2] == ["website", "mobile_app"]
 
     def test_its_bus_come_in_the_dashboards_order(self):
         bus = gf.bus_for_scope("martech")

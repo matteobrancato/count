@@ -177,6 +177,12 @@ def _metric_card(title: str, subset: pd.DataFrame, accent: str,
 
 
 # --------------------------------------------------------------------- render
+def applies_to(scope: str) -> bool:
+    """Whether the Overview has anything to count: it reads the TestRail rules, and
+    Next Gen (BrowserStack) and Martech (one plan) have none."""
+    return any(r.scope == scope for r in ALL_RULES)
+
+
 def render() -> None:
     """The Overview window's body.  Not a fragment of its own: app.py calls it
     inside an st.dialog, which already reruns on its own, and the dialog body
@@ -190,10 +196,6 @@ def render() -> None:
         st.info("The Overview counts automated cases against the TestRail baseline. "
                 "Martech has no baseline: its backlog is one plan, shown in the "
                 "Backlog tab.")
-        return
-    if scope == "next_gen_bs":
-        st.info("The Overview counts the TestRail data. The Next Gen beta reads "
-                "BrowserStack: its figures are all in the Backlog tab.")
         return
     rules = [r for r in ALL_RULES if r.scope == scope]
     if not rules:

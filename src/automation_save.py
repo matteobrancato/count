@@ -24,7 +24,7 @@ Secrets (Streamlit Cloud):
     "Drogas" = 0.004                   # website scope, by BU name
 
     [automation_coefficient.next_gen]  # optional: another scope, own default
-    "Microservices" = 0.003
+    "Drogas" = 0.003
 
 A root `default` applies to the website scope only: another scope's baseline
 is built differently (Mobile App counts by priority and OS), so it takes a

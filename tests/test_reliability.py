@@ -139,7 +139,7 @@ class TestTheTilesAddUp:
             caption=lambda *a: None, error=lambda m: pytest.fail(m)))
         monkeypatch.setattr(bl, "section_title", lambda *a, **k: None)
         bl._baseline_pivot(_expanded(self.CATS), "k")
-        names = {c[-1] for c in seen[0].columns}
+        names = {c[-1] if isinstance(c, tuple) else c for c in seen[0].columns}
         assert "Unknown" in names and "Other" not in names
 
 
@@ -163,35 +163,6 @@ class TestWhatTheDateSays:
         assert freshness.read_at("martech") == 5_000.0
         freshness.note_read("martech", None)               # a later read failed
         assert freshness.read_at("martech") is None
-
-    def test_microservices_says_what_its_figures_are_worth(self, monkeypatch):
-        """Frozen since 30 November, and measured on a quarter of the cases."""
-        exp = {("Microservices", "next_gen"): pd.DataFrame({"case_id": [1, 1, 2]})}
-        monkeypatch.setattr(bl.data_quality, "cases_without_country", lambda scope: 8)
-        note = bl._scope_note("next_gen", exp)
-        assert "no longer updated" in note and "2 of the 10 regression cases" in note
-        monkeypatch.setattr(bl.data_quality, "cases_without_country", lambda scope: 0)
-        assert "of the" not in bl._scope_note("next_gen", exp)
-        assert bl._scope_note("website", exp) == ""
-
-    def test_the_hygiene_check_reads_the_field_the_baseline_reads(self, monkeypatch):
-        """It looked at `multi_countries` everywhere: 40 cases left out of the
-        Microservices figures, it said, where there were 398."""
-        import types
-
-        from src.ui import data_quality as dq
-        rule = types.SimpleNamespace(suite_id=1, bu="Microservices", scope="next_gen",
-                                     countries_filter=["SD"], status_field_label="S",
-                                     country_field_label="custom_country_coverage")
-        raw = pd.DataFrame([
-            {"case_id": 1, "title": "a", "suite_id": 1, "labels": ["big_regr_desktop"],
-             "multi_countries": ["SD"], "country_coverage": [], "section_path": "", "url": ""},
-            {"case_id": 2, "title": "b", "suite_id": 1, "labels": ["big_regr_desktop"],
-             "multi_countries": [], "country_coverage": ["SD"], "section_path": "", "url": ""}])
-        monkeypatch.setattr(bl, "_load_scope", lambda scope: (raw, pd.DataFrame(), [rule]))
-        monkeypatch.setattr(bl, "_backlog_data", lambda: (None, {}, {}))
-        found = dq._scan.__wrapped__("next_gen")["baseline_no_token"]
-        assert found["case_id"].tolist() == [1]
 
     def test_only_what_changes_a_figure_is_counted(self, monkeypatch):
         """6,384 findings on the Website, most of them a copy of the Superdrug suite
@@ -217,7 +188,7 @@ class TestWhatTheDateSays:
         monkeypatch.setattr(bl, "_load_scope", lambda scope: (raw, pd.DataFrame(), [rule]))
         other = pd.DataFrame({"case_id": [9], "category": ["unknown"]})
         monkeypatch.setattr(bl, "_backlog_data", lambda: (
-            None, {("Savers", "website"): exp, ("Microservices", "next_gen"): other}, {}))
+            None, {("Savers", "website"): exp, ("Savers", "mobile_app"): other}, {}))
         data = dq._scan.__wrapped__("website")
         assert data["baseline_no_token"]["case_id"].tolist() == [2]
         assert data["orphan_cases"]["case_id"].tolist() == [5]
@@ -249,7 +220,7 @@ class TestWhatTheDateSays:
     def test_every_check_is_shown_once(self):
         from src.ui import data_quality as dq
         keys = [k for k, _t, _d in dq._AFFECTS_FIGURES + dq._HYGIENE]
-        assert len(keys) == len(set(keys)) == 6
+        assert len(keys) == len(set(keys)) == 12
 
     def test_every_run_downloads_under_its_own_name(self, monkeypatch):
         monkeypatch.setattr(bl.freshness, "stamp", lambda: 1_797_840_000.0)
@@ -450,7 +421,7 @@ class TestTheOverviewAgreesWithTheTable:
         """Drogas: 282 in this window and 230 in the table, under one name."""
         from src.ui import overview_tab as ov
         exp = {("Drogas", "website"): _expanded({"automated": 3, "backlog": 2}),
-               ("Microservices", "next_gen"): _expanded({"automated": 7})}
+               ("Drogas", "mobile_app"): _expanded({"automated": 7})}
         asked = []
         monkeypatch.setattr(bl, "_run_data",
                             lambda run, scope: asked.append(run) or (None, exp, {}))

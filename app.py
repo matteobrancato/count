@@ -132,8 +132,9 @@ def _utility_bar(scope: str):
         st.markdown(METHODOLOGY_MD)
 
     def finish() -> None:
-        ready = freshness.is_ready()
         read_at = freshness.read_at(scope)
+        ready = (read_at is not None if scope in freshness.OWN_SOURCE
+                 else freshness.is_ready())
         with data:
             if read_at is not None:
                 # A date, not "10h ago": these numbers get screenshotted, and an
@@ -153,20 +154,20 @@ def _utility_bar(scope: str):
             if st.button("↻", key="refresh_mini"):
                 freshness.clear_everything()
                 st.rerun()
-        # Both read the TestRail baseline.  On a scope that has none they could
-        # only say so, and a control with nothing behind it is clutter.
-        if not data_quality.applies_to(scope):
-            return
+        # Each only where it has something to say: a control that could only answer
+        # "not here" is clutter.
         with links:
-            found = data_quality.finding_count(scope) if ready else None
-            with st.popover("🧹 Data quality" + (f" · {found:,}" if found else "")):
-                if ready:
-                    data_quality.render_body(scope)
-                else:
-                    st.caption("Available once the data has finished loading.")
+            if data_quality.applies_to(scope):
+                found = data_quality.finding_count(scope) if ready else None
+                with st.popover("🧹 Data quality" + (f" · {found:,}" if found else "")):
+                    if ready:
+                        data_quality.render_body(scope)
+                    else:
+                        st.caption("Available once the data has finished loading.")
             # A button + dialog rather than a popover: a popover's body runs on
             # every rerun, open or not, and the Overview is not free to draw.
-            if st.button("🧭 Overview", key="overview_open"):
+            if overview_tab.applies_to(scope) and st.button("🧭 Overview",
+                                                            key="overview_open"):
                 _overview_dialog()
 
     return finish
@@ -275,7 +276,7 @@ def main() -> None:
             freshness.roll_over_if_new_day()
     except Exception:  # noqa: BLE001 — yesterday's numbers beat a blank page
         logger.exception("Daily rollover failed; serving the cached numbers")
-    cold = not freshness.is_ready()
+    not_loaded = not freshness.is_ready()
 
     if features.AI_ASSISTANT:
         # Render the floating chat FIRST — Streamlit renders incrementally, so
@@ -306,6 +307,9 @@ def main() -> None:
             global_filter.render()
 
     scope, _ = global_filter.current()
+    # Next Gen and Martech are read from elsewhere, in seconds: whoever opens one of
+    # them first in the morning does not sit through TestRail's ten minutes for it.
+    cold = not_loaded and scope not in freshness.OWN_SOURCE
     if len(_SECTIONS) > 1:
         # Wrap the tab bar in a relative-positioned zone so the utility bar can
         # be pinned to its top-right (= the tab row), reliably level with the tabs.

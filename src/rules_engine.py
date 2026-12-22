@@ -63,8 +63,6 @@ def _get_country_tokens(
     Supports any multi-select field by label:
       - "multi_countries"           → the standard field (default)
       - "Testim Country Coverage"   → custom_case_country_coverage_testim
-      - "custom_country_coverage"   → Microservices' own (its label in TestRail
-                                      is "Java Country Coverage")
 
     *project_id* selects the correct per-project value map so that the same
     integer ID resolves to the right label in each suite.
@@ -441,7 +439,7 @@ def _expand_rows(
     matched_countries: list[str], base_url: str,
     project_id: int | None = None,
 ) -> list[dict]:
-    # TYPE-driven device: an "API"-type case (Microservices scope) has no
+    # TYPE-driven device: an "API"-type case has no
     # desktop/mobile dimension, so its device is "API" regardless of any
     # big_regr_desktop/mobile label.  This keeps the automated set and the
     # regression baseline in agreement (both key off the type) — otherwise these
@@ -579,7 +577,6 @@ def _raw_case_row(
         "device":         dev_label,
         "mapp_devices":   _mapp_devices_for(case, reg),   # iOS/Android for the MAPP baseline
         "multi_countries":  _get_multi_countries(case, reg, project_id),
-        "country_coverage": _get_country_tokens(case, reg, "custom_country_coverage", project_id),
         # The TestIM country field.  Not used for matching — the matcher reads
         # it straight off the case — but the Data-Quality panel needs them to
         # explain WHY a row went Unknown: naming the field is useful, showing
@@ -779,8 +776,9 @@ def prebuild_in_background() -> bool:
 
 
 def _prebuild_derived() -> None:
-    """Every BU's tile evidence, then Dexter's snapshot while the assistant is on.
-    No TestRail call: both read the expansion the warm-up just cached.  The
+    """Every BU's tile evidence, Next Gen and Martech, then Dexter's snapshot while
+    the assistant is on.  No request to the main TestRail: the evidence and the
+    snapshot read the expansion the warm-up just cached.  The
     evidence comes first: it is what the first click on a BU waits for."""
     t0 = time.time()
     # This loop used to call `_tile_exports`, deleted on 2026-07-30: the import
@@ -791,6 +789,20 @@ def _prebuild_derived() -> None:
             _tile_evidence(bu, scope)
     except Exception:                                                   # noqa: BLE001
         logger.exception("Pre-building the Backlog tile evidence failed")
+    # The two sources of their own, so that nobody waits for them either: nine
+    # requests to BrowserStack and the folder tree, two to the Martech instance.
+    # Other limits than TestRail's, and here a slow answer holds up nobody.
+    from . import martech, nextgen_bs
+    for name, source, reads in (
+            ("Next Gen", nextgen_bs, (nextgen_bs.rows_by_bu, nextgen_bs.folder_paths)),
+            ("Martech", martech, (martech.fetch_plan, martech.fetch_statuses))):
+        if not source.configured():
+            continue
+        try:
+            for read in reads:
+                read()
+        except Exception as exc:                                        # noqa: BLE001
+            logger.warning("Pre-reading %s failed (read again when opened): %s", name, exc)
     t1 = time.time()
     if features.AI_ASSISTANT:
         try:
@@ -798,7 +810,7 @@ def _prebuild_derived() -> None:
             _build_coverage_brief()
         except Exception:                                               # noqa: BLE001
             logger.exception("Pre-building Dexter's coverage snapshot failed")
-    logger.warning("prebuild: tile evidence %.1fs, Dexter snapshot %.1fs",
+    logger.warning("prebuild: evidence and other sources %.1fs, Dexter snapshot %.1fs",
                    t1 - t0, time.time() - t1)
 
 
@@ -845,12 +857,11 @@ def warmup_cache(on_step=None, on_label=None) -> None:
         if on_step:
             on_step(msg)
 
-    # CORE scopes only: website + next_gen (the Backlog baseline and
-    # every default view need them).  Mobile App — 7 of 16 suites, nearly half
+    # The Website only (the Backlog baseline and every default view need it).  Mobile App — 7 of 16 suites, nearly half
     # the rate-limit-bound download — is DEFERRED: it loads on demand the first
     # time someone selects the Mobile App scope (Coverage shows a
     # spinner for that one-time fetch).
-    core_rules = [r for r in ALL_RULES if r.scope in ("website", "next_gen")]
+    core_rules = [r for r in ALL_RULES if r.scope == "website"]
     suite_ids = sorted({r.suite_id for r in core_rules})
     n_bu = len({r.bu for r in core_rules})
 
@@ -889,13 +900,11 @@ def warmup_cache(on_step=None, on_label=None) -> None:
 
     # Phase 2 – pre-cache the Python processing per scope.  Same rule-name tuples
     # the Overview / Backlog tabs use, so every render shares one cached result.
-    _pretty = {"website": "Website", "next_gen": "Microservices", "mobile_app": "Mobile App"}
-    scopes = [s for s in ("website", "next_gen")
-              if any(r.scope == s for r in ALL_RULES)]
+    _pretty = {"website": "Website"}
+    scopes = ["website"]
     global _PROGRESS_HOOK
-    for i, scope in enumerate(scopes, 1):
-        step(f"🧮 Expanding coverage rules — {_pretty.get(scope, scope)} "
-             f"({i}/{len(scopes)})…")
+    for scope in scopes:
+        step(f"🧮 Expanding coverage rules — {_pretty.get(scope, scope)}…")
         rules = [r for r in ALL_RULES if r.scope == scope]
         if rules:
             _t_exp = _time.time()

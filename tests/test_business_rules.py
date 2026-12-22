@@ -34,12 +34,12 @@ def website_rule():
 
 
 @pytest.fixture
-def microservices_rule():
+def api_rule():
     return SimpleNamespace(
-        bu="Microservices", scope="next_gen", suite_id=9570,
+        bu="Watsons Ukraine", scope="website", suite_id=9570,
         countries_filter=["UA"], country_labels={"UA": "UA"},
         status_field_label="Automation Status",
-            country_field_label="custom_country_coverage",
+            country_field_label="multi_countries",
     )
 
 
@@ -80,23 +80,23 @@ class TestWebsiteBaseline:
         assert bl._expand_baseline(raw, [website_rule]).empty
 
 
-# ── Microservices: API-type cases carry device "API", never Desktop/Mobile ───
-class TestMicroservicesApiDevice:
-    def test_api_type_collapses_to_single_api_row(self, microservices_rule):
+# ── API-type cases carry device "API", never Desktop/Mobile ──────────────────
+class TestApiCasesHaveNoDevice:
+    def test_api_type_collapses_to_single_api_row(self, api_rule):
         raw = pd.DataFrame([_case(
-            suite_id=9570, type_label="API", country_coverage=["UA"],
+            suite_id=9570, type_label="API", multi_countries=["UA"],
             labels=["big_regr_desktop", "big_regr_mobile"],
         )])
-        out = bl._expand_baseline(raw, [microservices_rule])
+        out = bl._expand_baseline(raw, [api_rule])
         assert list(out["device"]) == ["API"]
 
-    def test_non_api_type_keeps_label_devices(self, microservices_rule):
-        """A Regression-type case in the microservices suite is NOT forced to API."""
+    def test_non_api_type_keeps_label_devices(self, api_rule):
+        """A Regression-type case in the same suite is NOT forced to API."""
         raw = pd.DataFrame([_case(
-            suite_id=9570, type_label="Regression", country_coverage=["UA"],
+            suite_id=9570, type_label="Regression", multi_countries=["UA"],
             labels=["big_regr_desktop"],
         )])
-        out = bl._expand_baseline(raw, [microservices_rule])
+        out = bl._expand_baseline(raw, [api_rule])
         assert list(out["device"]) == ["Desktop"]
 
 
@@ -182,7 +182,7 @@ class TestClassification:
         assert list(out["category"]) == ["automated"]
 
     def test_device_mismatch_does_not_become_automated(self):
-        """The bug that made every automated Microservices case show as Unknown:
+        """The bug that made every automated API case show as Unknown:
         baseline said Desktop, the automated set said something else."""
         expanded = pd.DataFrame([
             {"case_id": 1, "country_label": "LV", "device": "Desktop",
@@ -798,7 +798,7 @@ class TestExportEvidence:
     def test_carries_the_testrail_decision_fields(self, monkeypatch):
         rows = bl._category_rows(self._setup(monkeypatch), "total", "website")
         for col in ("Automation Status", "Automation Status Testim Desktop",
-                    "Country Coverage", "Countries counted for this BU",
+                    "Countries counted for this BU",
                     "Labels", "Priority", "Type", "Decided By", "Deciding Value"):
             assert col in rows.columns, col
 
@@ -1095,14 +1095,14 @@ class TestSummaryTableScopeColumn:
 
     def test_mixed_scopes_keep_the_column(self):
         out = bl._summary_table_html(
-            self._df(["Website", "Microservices"]), self._NUM)
+            self._df(["Website", "Next Gen"]), self._NUM)
         assert out.count("scope-pill") == 2
         assert ">Scope<" in out
 
     def test_header_and_body_cell_counts_agree(self):
         """A dropped header with a kept cell (or the reverse) shifts every number
         one column to the side — the worst possible failure for this table."""
-        for scopes in (["Website", "Website"], ["Website", "Microservices"]):
+        for scopes in (["Website", "Website"], ["Website", "Next Gen"]):
             out  = bl._summary_table_html(self._df(scopes), self._NUM)
             head, body = out.split("<tbody>")
             # "<th" also matches inside "<thead" — anchor on the tag boundary.
@@ -1652,13 +1652,10 @@ class TestWatsonsUkraineIsItsOwnBU:
         assert [r.suite_id for r in mapp] == [39695]
         assert "Watsons Ukraine" in br.MOBILE_APP_BUS
 
-    def test_microservices_can_reach_ukraine(self):
-        """The global token map is read by the Microservices rule alone, so a
-        missing token there means Microservices under-reports Ukraine rather
-        than erroring."""
-        assert br.ALL_COUNTRY_TOKENS.get("UA") == "UA"
-        ng = next(r for r in br.ALL_RULES if r.bu == "Microservices")
-        assert "UA" in ng.countries_filter
+    def test_ukraine_is_in_the_global_token_map(self):
+        """Next Gen, the hygiene checks and the exports tell a country of ours from
+        an unknown code by it: a missing token reads as "of no BU here"."""
+        assert br.ALL_COUNTRY_TOKENS["UA"] == "UA"
 
     def test_turkey_kept_its_suite_and_code_through_the_rename(self):
         assert {r.suite_id for r in br.rules_for_bu("Watsons Turkey", "website")} == {7544}
@@ -3645,13 +3642,13 @@ class TestExtendedProdSanity:
 
     def test_every_bu_is_listed_in_the_usual_order(self, monkeypatch):
         monkeypatch.setattr(bl, "_scoped_bus", lambda: [
-            ("Drogas", "website"), ("Superdrug", "website"), ("Microservices", "next_gen")])
+            ("Drogas", "website"), ("Superdrug", "website"), ("Savers", "website")])
         summary = pd.DataFrame([{**dict.fromkeys(bl._SUMMARY_COLUMNS, 0), "BU": "Superdrug",
                                  "Scope": "Website", "Total": 2, "Automated": 2,
                                  "Coverage %": 100.0, "Coverage excl. Partially %": 100.0}])
         out = bl._with_every_bu(summary)
         assert list(zip(out["BU"], out["Scope"])) == [
-            ("Drogas", "Website"), ("Superdrug", "Website"), ("Microservices", "Microservices")]
+            ("Drogas", "Website"), ("Superdrug", "Website"), ("Savers", "Website")]
         assert out.set_index("BU").loc["Drogas", "Total"] == 0
         assert out.set_index("BU").loc["Superdrug", "Total"] == 2
 

@@ -96,9 +96,9 @@ def mark_ready() -> None:
 
 
 # When the scopes with a source of their own were last read: Martech (a plan on
-# another TestRail instance) and the Next Gen beta (BrowserStack).  Each is read the
-# first time somebody opens it, not by the day's load, so the stamp is not theirs.
-_OWN_SOURCE = ("martech", "next_gen_bs")
+# another TestRail instance) and Next Gen (BrowserStack).  Neither is part of the
+# day's load, so the stamp is not theirs — and neither has to wait for that load.
+OWN_SOURCE = ("martech", "next_gen")
 _own_reads: dict[str, float] = {}
 
 
@@ -112,7 +112,7 @@ def note_read(scope: str, ts: float | None) -> None:
 
 def read_at(scope: str) -> float | None:
     """When the numbers shown under *scope* were read; None when they were not."""
-    return _own_reads.get(scope) if scope in _OWN_SOURCE else stamp()
+    return _own_reads.get(scope) if scope in OWN_SOURCE else stamp()
 
 
 def business_day(ts: float) -> date:

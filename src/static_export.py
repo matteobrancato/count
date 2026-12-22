@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from . import nextgen_bs
 from . import testrail_client as tr
 from .bu_rules import ALL_RULES
 from .ui import backlog_tab as bl
@@ -169,9 +170,13 @@ def build_snapshot(now: datetime | None = None,
     """Everything the page shows, read through the app's own functions.
     *left_out* collects the runs that have no row, so the command can name them."""
     scopes = []
-    present = {r.scope for r in ALL_RULES}
+    present = {r.scope for r in ALL_RULES} | (
+        {"next_gen"} if nextgen_bs.configured() else set())
     for scope in SCOPES:
         if scope not in present:
+            if left_out is not None:
+                left_out.append(f"{bl._SCOPE_DISPLAY.get(scope, scope)} (no keys for it "
+                                f"in the secrets)")
             continue
         runs = []
         for run in bl.runs_for(scope):
@@ -181,10 +186,8 @@ def build_snapshot(now: datetime | None = None,
             elif left_out is not None:
                 left_out.append(f"{bl._SCOPE_DISPLAY.get(scope, 'Website')} / {run}")
         if runs:
-            # What the app says before the figures of a scope, word for word.
-            note = bl._scope_note(scope, bl._run_data(bl.RUN_BIG, scope)[1])
             scopes.append({"scope": bl._SCOPE_DISPLAY.get(scope, "Website"),
-                           "note": note.replace("**", ""), "runs": runs})
+                           "runs": runs})
     if not scopes:
         raise ExportError("No baseline rows at all: refusing to write an empty page.")
     now = (now or datetime.now(timezone.utc)).astimezone()
@@ -216,14 +219,15 @@ def render_html(data: dict) -> str:
 
 
 def _secret_values() -> list[str]:
-    """The TestRail host and credentials, to look for in the page; [] when
-    the secrets cannot be read (tests)."""
+    """The hosts and the credentials, to look for in the page; [] when the secrets
+    cannot be read (tests)."""
     try:
         creds = tr.TestRailCredentials.from_secrets()
     except Exception:                                                   # noqa: BLE001
         return []
     host = creds.base_url.split("://", 1)[-1].split("/", 1)[0]
-    return [v for v in (host, creds.user, creds.api_key) if v and len(str(v)) >= 4]
+    return [v for v in (host, creds.user, creds.api_key, *nextgen_bs._credentials())
+            if v and len(str(v)) >= 4]
 
 
 def _leaks(text: str, secrets: list[str]) -> list[str]:
@@ -309,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     left_out: list[str] = []
     try:
         data = build_snapshot(left_out=left_out)
-    except (ExportError, tr.TestRailError) as exc:
+    except (ExportError, tr.TestRailError, nextgen_bs.BrowserStackError) as exc:
         print(f"Export stopped: {exc}", file=sys.stderr)
         return 1
     finally:

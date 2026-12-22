@@ -54,7 +54,7 @@ td.m{color:var(--muted)}
 .sub{display:block;margin-top:2px;font-size:11.5px;color:var(--muted)}
 .dash{color:var(--muted)}
 .sub b{font-weight:700}
-.note{margin:14px 0 0;padding:10px 14px;border:1px solid #E9D8A6;border-radius:10px;background:#FFF9E8;color:var(--ink);font-size:13.5px}
+
 .card{margin-top:30px;padding:18px 20px 20px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
 .card h2{margin:0}
 .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
@@ -101,7 +101,6 @@ select{min-width:170px;padding:6px 8px;border:1px solid var(--border-2);border-r
   </header>
   <noscript><p class="nojs">This snapshot needs JavaScript to show its figures.</p></noscript>
   <nav class="bar" id="scopes" aria-label="Scope"></nav>
-  <p class="note" id="note" hidden></p>
   <nav class="bar" id="runs" aria-label="Run"></nav>
   <section class="tiles" id="kpis"></section>
   <h2>All Business Units</h2>
@@ -165,8 +164,6 @@ const DATA = /*__DATA__*/null;
       state.bu = 0; state.country = ""; state.device = "";
       draw();
     });
-    $("note").textContent = scope().note || "";
-    $("note").hidden = !scope().note;
     buttons($("runs"), scope().runs.map(function (r) { return r.run; }), state.run, function (i) {
       var was = run().rows[state.bu] && run().rows[state.bu].bu;
       state.run = i;

@@ -8,7 +8,7 @@ from typing import Literal
 # `rules_engine._apply_framework_precedence`.
 Framework = Literal["java", "testim_desktop", "testim_mobile", "mobile_app",
                     "playwright"]
-Scope = Literal["website", "mobile_app", "next_gen"]
+Scope = Literal["website", "mobile_app"]
 
 # --------------------------------------------------------------------- constants
 # The status values that mean "a script exists" — ONE list, read by every rule
@@ -58,7 +58,8 @@ _TESTIM_MOBILE_LABEL  = "Automation Status Testim Mobile View"  # NOTE: "View" s
 # --------------------------------------------------------------------- global token map
 # Single source of truth: every country token that can appear in any TestRail field,
 # mapped to its ISO display code.
-# Used by cross-BU rules (e.g. Microservices) so they pick up new tokens automatically
+# Used wherever a country has to be told from an unknown code (Next Gen's rows, the
+# hygiene checks, the exports), so they pick up new tokens automatically
 # without requiring per-rule changes — just add the token here.
 ALL_COUNTRY_TOKENS: dict[str, str] = {
     # Kruidvat / Trekpleister
@@ -98,7 +99,6 @@ BU_ALIASES: dict[str, list[str]] = {
     "Watsons Ukraine":  ["WTCUA", "UA", "Watson Ukraine"],
     "ICI Paris XL":     ["IPXL", "ICI"],
     "Drogas":           ["DRG", "DRO"],
-    "Microservices":    ["NG", "NEXTGEN"],
 }
 
 
@@ -141,7 +141,7 @@ class Rule:
     priority_filter:     list[str]    = field(default_factory=list)
     type_filter:         list[str]    = field(default_factory=lambda: ["Regression"])
     # Field used to read country tokens — defaults to "multi_countries".
-    # The TestIM rules read "Testim Country Coverage", Microservices its own field.
+    # The TestIM rules read "Testim Country Coverage".
     country_field_label: str          = "multi_countries"
     # Optional fallback field: if the primary country field is empty for a case,
     # try this field instead (Watsons Turkey's TestIM rules only, see there).
@@ -385,24 +385,6 @@ def build_rules() -> list[Rule]:
     ))
     rules += _testim_pair("Drogas", "DRG", DRG_SUITE, DRG_TOKENS,
                           country_labels=DRG_LABELS)
-
-    # ==================================================================== Microservices
-    # Type filter: API only.
-    # Country: "country_coverage_automation" field (custom_country_coverage_automation).
-    # Tokens and ISO codes confirmed from CSV export (microservices.csv).
-    # Microservices uses the global token map — no manual update needed when new BUs are added.
-    # System name confirmed from TestRail: custom_country_coverage
-    NEXTGEN_SUITE = 9570
-    rules.append(Rule(
-        name="NEXTGEN ALL", bu="Microservices", scope="next_gen", framework="java",
-        suite_id=NEXTGEN_SUITE,
-        status_field_label="Automation Status",
-        automated_values=list(AUTOMATED_VALUES),
-        type_filter=["API"],
-        countries_filter=list(ALL_COUNTRY_TOKENS.keys()),
-        country_labels=dict(ALL_COUNTRY_TOKENS),
-        country_field_label="custom_country_coverage",
-    ))
 
     # ==================================================================== Mobile Apps
     # One suite per BU; no country filter (each suite is already BU-specific).
