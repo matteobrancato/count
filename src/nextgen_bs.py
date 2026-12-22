@@ -195,21 +195,27 @@ def _listed(path: str, key: str) -> list[dict]:
 
 # ── the plan ──────────────────────────────────────────────────────────────────
 PLAN = "TP-132"
-# The services counted, by their sub-plan: the identifier, because a name gets edited.
-# The perimeter is Matteo's (2026-12-22); what else the plan holds is named on the page.
-SERVICES = {
-    "STP-435": "Store Service MVP1", "STP-437": "Store Service MVP2",
-    "STP-434": "Address Lookup", "STP-436": "Shopping List",
-    "STP-438": "Waiting Room", "STP-431": "Form Management",
+# What each sub-plan is called on the page, by its name in the plan (`_key`), in the
+# order of the table.  ALL of the plan is counted (Matteo, 2026-12-22): a sub-plan that is
+# not here is counted too, under its own name.
+REFERENCE = "Reference Backlog"
+_SERVICE_OF_PLAN = {
+    "storeservicemvp1": "Store Service MVP1", "storeservicemvp2": "Store Service MVP2",
+    "storeserviceredesignmvp2": "Store Service Redesign",
+    "addresslookup": "Address Lookup", "shoppinglist": "Shopping List",
+    "waitingroom": "Waiting Room", "formmanagement": "Form Management",
+    "formbuilder": "Form Builder", "ciam": "CIAM", "importer": "Importer",
+    "[draft]cmsregressionrun": "CMS (draft)",
+    "nextgenautomationbacklog[referencebacklogforthereports]": REFERENCE,
 }
-SERVICE_NAMES = tuple(SERVICES.values())
+SERVICE_NAMES = tuple(_SERVICE_OF_PLAN.values())
 # The first word a run's name has after its service's: "AQA: Shopping List DRG".
 _BU_OF_RUN = {
     "DRG": "Drogas", "IPXL": "ICI Paris XL", "KV": "Kruidvat", "TP": "Trekpleister",
     "TPS": "The Perfume Shop", "SD": "Superdrug", "SV": "Savers",
     "WTR": "Watsons Turkey", "WUA": "Watsons Ukraine", "UA": "Watsons Ukraine",
 }
-# A run that covers its service for everybody at once (Waiting Room has one).
+# A run that covers its service for everybody at once, as Waiting Room's.
 NO_BU = "Not split by BU"
 
 _AUTOMATED_RESULTS = frozenset({"passed", "passed (stubbed)", "passed with issue"})
@@ -236,13 +242,25 @@ def _name(raw: Any) -> str:
     return re.sub(r"^\s*AQA\s*:\s*", "", str(raw or ""), flags=re.IGNORECASE).strip()
 
 
+def _key(name: str) -> str:
+    """A name without what is written now one way, now the other: "AQA: Store Service
+    Redesign MVP 2" is the plan of the run "AQA: Store Service Redesign MVP2 DRG"."""
+    return "".join(_name(name).split()).lower()
+
+
+def service_of_plan(name: str) -> str:
+    """What a sub-plan is called on the page."""
+    return _SERVICE_OF_PLAN.get(_key(name), _name(name))
+
+
 def bu_of_run(run: str, plan: str) -> str:
     """The Business Unit of a run, from what its name adds to its sub-plan's: NO_BU
     when it adds nothing, "" when it is none of this dashboard's."""
-    said, service = _name(run).split(), _name(plan).split()
-    if [w.lower() for w in said[:len(service)]] == [w.lower() for w in service]:
-        said = said[len(service):]
-    return _BU_OF_RUN.get(said[0].upper(), "") if said else NO_BU
+    said, service = _name(run).split(), _key(plan)
+    for n in range(len(said) + 1):
+        if "".join(said[:n]).lower() == service:
+            return _BU_OF_RUN.get(said[n].upper(), "") if n < len(said) else NO_BU
+    return ""
 
 
 def _address(item: dict) -> str:
@@ -255,8 +273,8 @@ def _address(item: dict) -> str:
 @st.cache_data(ttl=DAY_TTL, show_spinner=False)
 def _fetch_plan() -> dict:
     """The plan as it is: {"plans": {id: name}, "runs": {id: (name, address)}, "tests":
-    [plain dict, …], "read_at": …}.  Whole, the parts not counted included: the page says
-    what they are, and a case outside the counted runs may be in another."""
+    [plain dict, …], "read_at": …}.  Whole, the runs of no Business Unit here included:
+    the page says how many tests they hold."""
     root = f"/api/v2/projects/{PROJECT}"
     plans = {str(p["identifier"]): str(p.get("name") or "")
              for p in _listed(f"{root}/test-plans/{PLAN}/sub-test-plans", "sub_test_plans")}
@@ -279,13 +297,8 @@ def _fetch_plan() -> dict:
 
 
 def _check_plan(data: dict) -> None:
-    """Refuse a plan in which a service is missing, or nothing has passed: a sub-plan
-    made anew or a renamed result must not read as a lower figure."""
-    filled = {t["plan"] for t in data["tests"]}
-    missing = [f"{name} ({plan})" for plan, name in SERVICES.items() if plan not in filled]
-    if missing:
-        raise BrowserStackError(f"Test plan {PLAN} has no test for {', '.join(missing)}. Nothing "
-                                f"is shown rather than a total without it.")
+    """Refuse a plan in which nothing has passed: results that were renamed must not
+    read as a zero."""
     if not any(category_of(t["result"]) == "automated" for t in data["tests"]):
         raise BrowserStackError(f"No test of plan {PLAN} has passed: the results may have been "
                                 f"renamed. Nothing is shown rather than counted as zero.")
@@ -297,16 +310,14 @@ def read_at() -> float:
 
 
 def tests() -> pd.DataFrame:
-    """Every test of the plan: where it is, its result and the Backlog's category.
-    `service` is "" for a sub-plan that is not counted, `bu` "" for a run of no Business
-    Unit on this dashboard; a row with both is a row of the figures."""
+    """Every test of the plan: where it is, its result and the Backlog's category.  `bu`
+    is "" for a run of no Business Unit on this dashboard."""
     data = _fetch_plan()
-    _check_plan(data)                 # after a deploy the copy may predate SERVICES
     out = pd.DataFrame(data["tests"])
     bus = {run: bu_of_run(data["runs"][run][0], data["plans"][plan])
            for plan, run in out[["plan", "run"]].drop_duplicates().itertuples(index=False)}
     return out.assign(
-        service=out["plan"].map(SERVICES).fillna(""), plan_name=out["plan"].map(data["plans"]),
+        service=out["plan"].map({p: service_of_plan(n) for p, n in data["plans"].items()}),
         run_name=out["run"].map({run: name for run, (name, _url) in data["runs"].items()}),
         run_url=out["run"].map({run: url for run, (_name, url) in data["runs"].items()}),
         bu=out["run"].map(bus),
@@ -314,19 +325,33 @@ def tests() -> pd.DataFrame:
 
 
 def counted() -> pd.DataFrame:
-    """The tests the figures are made of."""
+    """The tests the figures are made of: all but those of no Business Unit here."""
     every = tests()
-    return every[every["service"].ne("") & every["bu"].ne("")].reset_index(drop=True)
+    return every[every["bu"].ne("")].reset_index(drop=True)
 
 
-def not_counted() -> tuple[dict[str, int], int, int]:
-    """What the plan holds and the figures do not: ({sub-plan: tests}, and of the
-    counted services the tests and runs of no Business Unit on this dashboard)."""
-    every = tests()
-    others = every[every["service"].eq("")].groupby("plan_name").size()
-    away = every[every["service"].ne("") & every["bu"].eq("")]
-    return ({_name(k): int(v) for k, v in others.sort_values(ascending=False).items()},
-            len(away), away["run"].nunique())
+def not_counted() -> tuple[int, int]:
+    """(tests, runs) of the plan for no Business Unit on this dashboard."""
+    away = tests().query("bu == ''")
+    return len(away), away["run"].nunique()
+
+
+def without_tests() -> list[str]:
+    """The services this module knows that have no test in the plan any more: the total
+    went down for it, and the page has to say so."""
+    there = set(counted()["service"])
+    return [name for name in SERVICE_NAMES if name not in there]
+
+
+def counted_twice() -> tuple[int, int]:
+    """(tests of the reference backlog that the run of a service holds too, those of them
+    still open in the reference and already settled there)."""
+    rows = counted()
+    reference = rows["service"].eq(REFERENCE)
+    others = rows[~reference]
+    both = rows[reference & rows["case_id"].isin(others["case_id"])]
+    settled = others.loc[others["category"].ne("backlog"), "case_id"]
+    return len(both), int((both["category"].eq("backlog") & both["case_id"].isin(settled)).sum())
 
 
 def new_results() -> list[str]:
@@ -604,15 +629,16 @@ def rows_by_bu() -> dict[str, pd.DataFrame]:
 
 def rows_by_service() -> dict[str, pd.DataFrame]:
     """{service: its classified rows, with the Business Unit of each}, in the order of
-    SERVICES.  The very rows of `rows_by_bu`, cut the other way."""
+    SERVICE_NAMES and then any other.  The very rows of `rows_by_bu`, cut the other way."""
     groups = dict(iter(_rows().groupby("service")))
+    names = [n for n in SERVICE_NAMES if n in groups]
     return {name: groups[name].drop(columns="service").reset_index(drop=True)
-            for name in SERVICE_NAMES if name in groups}
+            for name in names + sorted(set(groups) - set(names))}
 
 
 def is_service(name: str) -> bool:
     """Whether *name* — what the reader clicked — is a service and not a Business Unit."""
-    return name in SERVICE_NAMES
+    return bool(name) and name not in KNOWN_BUS and name != NO_BU
 
 
 def _tests_of(name: str) -> pd.DataFrame:
@@ -712,22 +738,17 @@ def disagreements(name: str = "") -> pd.DataFrame:
 
 
 def outside_the_plan() -> pd.DataFrame:
-    """The regression cases of the counted services that could be automated and are in
-    none of the counted runs: in no figure, because the plan decides what is in it."""
-    every, paths = tests(), _paths_or_none()
-    held = set(every.loc[every["service"].ne(""), "case_id"])
-    other = every[every["service"].eq("")].drop_duplicates("case_id").set_index(
-        "case_id")["plan_name"].map(_name).to_dict()
-    rows = [{"case": c.ident, "url": case_url(c), "service": service, "title": c.title,
-             "automation status": c.status or "not set",
-             "elsewhere in the plan": other.get(c.ident, "no"),
-             "folder": paths.get(c.folder_id, "")}
-            for c in load()[0]
-            if c.regression and not c.deprecated and c.ident not in held
-            and c.status.lower() != _NOT_APPLICABLE
-            and (not c.applies or any(bu_of(t) for t in c.applies))
-            and (service := service_of(paths.get(c.folder_id, ""))) in SERVICE_NAMES]
-    return pd.DataFrame(rows)
+    """The regression cases that could be automated and are in no run of the plan: in no
+    figure, because the plan decides what is in it."""
+    held, paths = set(tests()["case_id"]), _paths_or_none()
+    return pd.DataFrame([
+        {"case": c.ident, "url": case_url(c), "service": service_of(paths.get(c.folder_id, "")),
+         "title": c.title, "automation status": c.status or "not set",
+         "folder": paths.get(c.folder_id, "")}
+        for c in load()[0]
+        if c.regression and not c.deprecated and c.ident not in held
+        and c.status.lower() != _NOT_APPLICABLE
+        and (not c.applies or any(bu_of(t) for t in c.applies))])
 
 
 def disagreement_list() -> pd.DataFrame:

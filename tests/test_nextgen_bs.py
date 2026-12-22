@@ -11,6 +11,7 @@ import inspect
 import re
 import types
 
+import pandas as pd
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -58,11 +59,15 @@ def _page(cases, *, count=None, nxt=None):
 
 
 # ── a plan ───────────────────────────────────────────────────────────────────
-# The six services, each with a run; the plan's own spelling of the names.
+# Its sub-plans, in the plan's own spelling.
 PLANS = {"STP-435": "AQA: Store service MVP1", "STP-437": "AQA: Store Service MVP2",
          "STP-434": "AQA: Address lookup", "STP-436": "AQA: Shopping List",
          "STP-438": "AQA: Waiting Room", "STP-431": "AQA: Form management",
-         "STP-433": "AQA: CIAM"}
+         "STP-433": "AQA: CIAM", "STP-432": "AQA: Form Builder", "STP-439": "AQA: Importer",
+         "STP-440": "AQA: Store Service Redesign MVP 2",
+         "STP-441": "AQA: [Draft] CMS Regression run",
+         "STP-442": "NextGen Automation Backlog [Reference Backlog for the reports]",
+         "STP-500": "AQA: Loyalty"}
 
 
 def _plan(*runs) -> dict:
@@ -78,14 +83,6 @@ def _plan(*runs) -> dict:
                                  "title": f"Title {ident}", "result": result, "type": "api",
                                  "priority": "High", "folder_id": int(folder or 7)})
     return out
-
-
-def _full(*runs) -> dict:
-    """*runs*, and one automated Drogas test in each service they leave out: the plan is
-    refused when a service has none."""
-    there = {plan for plan, _t, _r in runs}
-    return _plan(*runs, *((plan, "DRG", {f"F{i}": "passed"})
-                          for i, plan in enumerate(ng.SERVICES) if plan not in there))
 
 
 @pytest.fixture
@@ -322,7 +319,7 @@ def server(api, monkeypatch):
 
 class TestReadingThePlan:
     def test_every_run_of_every_sub_plan_is_read(self, server):
-        plan = _full(("STP-436", "DRG", {"C1": "passed", "C2": "untested", "C3": "blocked"}),
+        plan = _plan(("STP-436", "DRG", {"C1": "passed", "C2": "untested", "C3": "blocked"}),
                      ("STP-436", "WTR", {"C1": "Passed (stubbed)"}),
                      ("STP-433", "", {"C9": "passed"}))
         server(plan, page=2)
@@ -331,23 +328,13 @@ class TestReadingThePlan:
         assert sorted(got["tests"], key=str) == sorted(plan["tests"], key=str)
 
     def test_a_run_read_in_part_is_an_error(self, server):
-        made = server(_full(("STP-436", "DRG", {"C1": "passed", "C2": "untested"})))
+        made = server(_plan(("STP-436", "DRG", {"C1": "passed", "C2": "untested"})))
         made.counts["test-runs/TR-1/test-cases"] = 45
         with pytest.raises(ng.BrowserStackError, match="Only 2 of the 45"):
             ng._fetch_plan()
 
-    def test_a_missing_service_is_an_error_not_a_lower_total(self, server):
-        plan = _full()
-        plan["tests"] = [t for t in plan["tests"] if t["plan"] != "STP-438"]
-        server(plan)
-        with pytest.raises(ng.BrowserStackError, match=r"Waiting Room \(STP-438\)"):
-            ng._fetch_plan()
-
     def test_results_renamed_are_an_error_not_a_zero(self, server):
-        plan = _full()
-        for t in plan["tests"]:
-            t["result"] = "8992766"                       # an option's id, not its name
-        server(plan)
+        server(_plan(("STP-436", "DRG", {"C1": "8992766"})))    # an option's id, not its name
         with pytest.raises(ng.BrowserStackError, match="No test of plan TP-132 has passed"):
             ng._fetch_plan()
 
@@ -372,14 +359,24 @@ READ = [("STP-435", "DRG", 46, 0, 25), ("STP-435", "IPXL BE", 49, 0, 22),
         ("STP-438", "", 10, 0, 0),
         ("STP-431", "WTR", 52, 4, 17), ("STP-431", "TP", 55, 4, 14), ("STP-431", "TPS", 52, 4, 17),
         ("STP-431", "KV", 56, 4, 13), ("STP-431", "DRG", 53, 5, 15), ("STP-431", "IPXL", 57, 4, 12),
-        ("STP-433", "", 20, 1, 0)]
+        ("STP-440", "MVP2 DRG", 14, 0, 20), ("STP-440", "MVP2 WTR", 14, 0, 20),
+        ("STP-432", "IPXL", 2, 39, 25), ("STP-433", "", 0, 21, 0),
+        ("STP-439", "DRG", 0, 0, 4), ("STP-439", "WTR", 0, 0, 4), ("STP-439", "TPS", 0, 0, 4),
+        ("STP-441", "", 0, 0, 89), ("STP-442", "", 10, 227, 1)]
 
 
 def _as_read() -> dict:
-    return _plan(*((plan, tail, {f"C{i}": "passed" if i < done else
+    """Every service has cases of its own, but for the 65 the reference backlog shares."""
+    def case(plan, i):
+        shared = plan == "STP-442" and i < 65
+        return f"C{('STP-435' if shared else plan)[4:]}{i:03d}"
+    plan = _plan(*((plan, tail, {case(plan, i): "passed" if i < done else
                                  "untested" if i < done + todo else "Not Applicable"
                                  for i in range(done + todo + na)})
                    for plan, tail, done, todo, na in READ))
+    for run, (name, url) in plan["runs"].items():        # as it is written there
+        plan["runs"][run] = (name.replace("Redesign MVP 2 MVP2", "Redesign MVP2"), url)
+    return plan
 
 
 class TestTheRule:
@@ -400,6 +397,8 @@ class TestTheRule:
         ("AQA: Form management TP", "AQA: Form management", "Trekpleister"),
         ("AQA: Form management TPS", "AQA: Form management", "The Perfume Shop"),
         ("AQA: Waiting Room", "AQA: Waiting Room", ng.NO_BU),
+        ("AQA: Store Service Redesign MVP2 DRG", "AQA: Store Service Redesign MVP 2", "Drogas"),
+        ("AQA: " + PLANS["STP-442"], PLANS["STP-442"], ng.NO_BU),
         ("AQA: Shopping List XYZ", "AQA: Shopping List", ""),
         ("AQA: Another name DRG", "AQA: Shopping List", "")])
     def test_the_run_says_the_business_unit(self, run, plan, bu):
@@ -415,11 +414,14 @@ class TestTheRule:
         cols = ["Total", "Automated", "Backlog", "Not Applicable"]
         assert {k: tuple(v) for k, v in by_service[cols].T.items()} == {
             "Store Service MVP1": (142, 95, 0, 47), "Store Service MVP2": (42, 40, 2, 0),
+            "Store Service Redesign": (68, 28, 0, 40),
             "Address Lookup": (42, 42, 0, 0), "Shopping List": (208, 159, 0, 49),
-            "Waiting Room": (10, 10, 0, 0), "Form Management": (438, 325, 25, 88)}
+            "Waiting Room": (10, 10, 0, 0), "Form Management": (438, 325, 25, 88),
+            "Form Builder": (66, 2, 39, 25), "CIAM": (21, 0, 21, 0), "Importer": (12, 0, 0, 12),
+            "CMS (draft)": (89, 0, 0, 89), "Reference Backlog": (238, 10, 227, 1)}
         by_bu = bl._nextgen_data()[0]
         for table in (by_service, by_bu):
-            assert tuple(table[cols].sum()) == (882, 671, 27, 184)
+            assert tuple(table[cols].sum()) == (1376, 711, 314, 351)
         assert by_bu["BU"].tolist() == [
             b for b in gf.bus_for_scope("next_gen") if b != "Watsons Ukraine"]
 
@@ -427,24 +429,49 @@ class TestTheRule:
 class TestNothingIsLeftOutInSilence:
     def test_what_the_plan_holds_and_is_not_counted_is_named(self, project):
         project(_as_read())
-        assert ng.not_counted() == ({"CIAM": 21}, 461, 2)
-        notes = " ".join(bl._nextgen_notes())
-        assert ("In TP-132 but not counted here: CIAM (21 tests); 461 tests in 2 runs of no "
-                "Business Unit on this dashboard.") in notes
+        assert ng.not_counted() == (461, 2)
+        assert ("In TP-132 but not counted here: 461 tests in 2 runs of no Business Unit on "
+                "this dashboard.") in bl._nextgen_notes()
+
+    def test_what_is_counted_twice_is_said(self, project):
+        """The reference backlog repeats cases that are in the run of a service, most of
+        them still open there and done here: the total has them both."""
+        project(_plan(("STP-442", "", {"C1": "No-Run", "C2": "passed", "C3": "No-Run",
+                                       "C4": "No-Run", "C5": "No-Run"}),
+                      ("STP-436", "DRG", {"C1": "passed", "C2": "passed", "C4": "blocked"}),
+                      ("STP-436", "WTR", {"C1": "blocked"}),
+                      ("STP-436", "XYZ", {"C3": "passed"})))       # of no BU here
+        assert ng.counted_twice() == (3, 1)
+        assert any(n.startswith("3 tests of the Reference Backlog are also in the run of a "
+                                "service, so they are counted twice; 1 of them")
+                   for n in bl._nextgen_notes())
+
+    def test_a_new_service_is_a_row_of_its_own(self, project):
+        project(_plan(("STP-500", "DRG", {"C1": "passed"}), ("STP-436", "DRG", {"C2": "passed"})))
+        assert list(ng.rows_by_service()) == ["Shopping List", "Loyalty"]
+        assert ng.is_service("Loyalty") and not ng.is_service("Drogas")
+        assert not ng.is_service(ng.NO_BU) and not ng.is_service("")
+
+    def test_a_service_that_left_the_plan_is_named(self, project):
+        plan = _as_read()
+        project(plan)
+        assert ng.without_tests() == []
+        plan["tests"] = [t for t in plan["tests"] if t["plan"] != "STP-438"]
+        project(plan)
+        assert "No test in TP-132 any more, so in no total: Waiting Room." in bl._nextgen_notes()
 
     def test_every_test_is_counted_or_named(self, project):
         plan = _as_read()
         project(plan)
-        others, away, _runs = ng.not_counted()
-        assert len(ng.counted()) + sum(others.values()) + away == len(plan["tests"])
+        assert len(ng.counted()) + ng.not_counted()[0] == len(plan["tests"]) == 1837
 
     def test_a_result_nobody_has_explained_is_named(self, project):
-        project(_full(("STP-436", "DRG", {"C1": "Signed off", "C2": "blocked"})))
+        project(_plan(("STP-436", "DRG", {"C1": "Signed off", "C2": "blocked"})))
         assert ng.new_results() == ["Signed off"]
         assert "with the result Signed off." in " ".join(bl._nextgen_notes())
 
     def _contradicted(self, project):
-        project(_full(("STP-436", "DRG", {"C1": "passed", "C2": "untested", "C3": "passed",
+        project(_plan(("STP-436", "DRG", {"C1": "passed", "C2": "untested", "C3": "passed",
                                           "C4": "Not Applicable"}),
                       ("STP-436", "WTR", {"C1": "Passed with issue"})),
                 [_case("C1", status="Not automated"), _case("C2"), _case("C3"),
@@ -472,7 +499,22 @@ class TestNothingIsLeftOutInSilence:
     def test_a_regression_case_the_plan_leaves_out_is_listed(self, project):
         self._contradicted(project)
         found = data_quality._scan("next_gen")["ng_outside"]
-        assert found[["case", "service"]].values.tolist() == [["C5", "Shopping List"]]
+        assert found[["case", "service"]].values.tolist() == [
+            ["C5", "Shopping List"], ["C9", "Elsewhere"]]
+
+    @pytest.mark.parametrize("found", [
+        {"elsewhere": pd.DataFrame([{"cases": 5}])},      # nothing of ours to fix
+        {"a_check_of_older_code": pd.DataFrame([{"case": "C1"}])}])
+    def test_the_panel_opens_with_nothing_to_download(self, monkeypatch, found):
+        """"No objects to concatenate", on the page and in the log of 2026-12-22."""
+        def panel():
+            from src.ui import data_quality
+            data_quality.render_body("next_gen")
+        monkeypatch.setattr(data_quality, "applies_to", lambda _scope: True)
+        monkeypatch.setattr(data_quality, "_scan", lambda _scope: found)
+        at = AppTest.from_function(panel, default_timeout=30).run()
+        assert not at.exception and not at.get("download_button")
+        assert any("Nothing changes a figure" in m.value for m in at.markdown)
 
     def test_every_finding_has_a_title(self, project):
         self._contradicted(project)
@@ -485,7 +527,7 @@ class TestNothingIsLeftOutInSilence:
         def down():
             raise ng.BrowserStackError("HTTP 500")
         monkeypatch.setattr(ng, "load", down)
-        assert bl._nextgen_data()[0]["Total"].sum() == 882
+        assert bl._nextgen_data()[0]["Total"].sum() == 1376
         assert "could not be checked" in bl._unconfirmed_note()
 
     def test_the_link_opens_the_case(self):
@@ -509,7 +551,7 @@ class TestItGoesThroughTheBacklogs:
         _summary, by_bu, _auto = bl._run_data(bl.RUN_BIG, "next_gen")
         total = bl._total_row(by_bu, "next_gen")
         assert (total["Total"], total["Automated"], total["Coverage %"],
-                total["Coverage vs Automatable %"]) == (882, 671, 76.1, 96.1)
+                total["Coverage vs Automatable %"]) == (1376, 711, 51.7, 69.4)
 
     def test_the_total_row_opens_nothing(self, project):
         project(_as_read())
@@ -532,6 +574,8 @@ class TestItGoesThroughTheBacklogs:
         assert "66.9%" in row and "excl. Not Applicable" in row and "100.0%" in row
         row = table[table.index("Waiting Room"):table.index("Form Management")]
         assert "excl. Not Applicable" not in row           # the same figure twice
+        row = table[table.index("Importer"):table.index("CMS (draft)")]
+        assert "Nothing to automate" in row
 
     def test_every_tile_downloads_its_own_rows(self, project):
         project(_as_read())
@@ -544,7 +588,7 @@ class TestItGoesThroughTheBacklogs:
                     assert len(bl._rows_for_category(ev, cat)) == s[cat], (name, cat)
 
     def test_a_row_says_what_decided_it(self, project):
-        project(_full(("STP-436", "WTR", {"C1": "Passed (stubbed)"})),
+        project(_plan(("STP-436", "WTR", {"C1": "Passed (stubbed)"})),
                 [_case("C1", status="Not automated")])
         ev = bl._tile_evidence("Watsons Turkey", "next_gen")
         row = ev.iloc[0]
@@ -563,9 +607,9 @@ class TestItGoesThroughTheBacklogs:
             bl._csv_writer(ev, "automated", "Drogas", "next_gen")()), sheet_name=None)
         assert list(book) == ["Rows", "In BrowserStack"]
         recipe = dict(zip(book["In BrowserStack"]["Field"], book["In BrowserStack"]["Filter"]))
-        assert recipe["EXPECTED"].startswith(f"{46 + 12 + 41 + 53} tests over")
+        assert recipe["EXPECTED"].startswith(f"{46 + 12 + 41 + 53 + 14} tests over")
         assert recipe["Test plan"] == "TP-132"
-        assert sum(str(k).startswith("Run TR-") for k in recipe) == 4
+        assert sum(str(k).startswith("Run TR-") for k in recipe) == 6
         assert recipe["Result of the test in the run"].startswith("Passed, Passed (stubbed)")
 
     def test_the_pivot_cuts_a_bu_by_service_and_a_service_by_bu(self, project, monkeypatch):
@@ -580,7 +624,7 @@ class TestItGoesThroughTheBacklogs:
         assert "Total" in seen[0].index and "Automated" in seen[0].columns
 
     def test_the_areas_count_the_same_rows(self, project):
-        project(_full(("STP-436", "WTR", {"C1": "passed", "C2@8": "untested"}),
+        project(_plan(("STP-436", "WTR", {"C1": "passed", "C2@8": "untested"}),
                       ("STP-438", "", {"C3@9": "passed"})),
                 paths={7: "[eLab] Baseline > Shopping > List > Read",
                        8: "[eLab] Baseline > Shopping > List > Write",
@@ -601,12 +645,13 @@ class TestItGoesThroughTheBacklogs:
                          for by in (bl.BY_BU, bl.BY_SERVICE))
         stats = dict(zip(se.FIELDS, bus["total"]))
         assert bus["total"] == services["total"]
-        assert (stats["total"], stats["automated"], stats["backlog"]) == (882, 671, 27)
+        assert (stats["total"], stats["automated"], stats["backlog"]) == (1376, 711, 314)
         assert (bus["cut"], services["cut"]) == ("Service", "Business Unit")
-        assert (bus["bus"], services["bus"]) == (8, 6)          # "Not split by BU" is no BU
+        assert (bus["bus"], services["bus"]) == (8, 12)          # "Not split by BU" is no BU
         drogas = next(r for r in bus["rows"] if r["bu"] == "Drogas")
         assert [c[0] for c in drogas["countries"]] == [
-            "Form Management", "Shopping List", "Store Service MVP1", "Store Service MVP2"]
+            "Form Management", "Importer", "Shopping List", "Store Service MVP1",
+            "Store Service MVP2", "Store Service Redesign"]
 
 
 # ── by service ───────────────────────────────────────────────────────────────
@@ -638,7 +683,8 @@ class TestServices:
         assert ng.service_of(path) == service
 
     def test_the_folders_use_the_plans_names(self):
-        assert set(ng.SERVICE_NAMES) <= {name for _pattern, name in ng._FOLDER_SERVICES}
+        assert {name for _pattern, name in ng._FOLDER_SERVICES} >= set(ng.SERVICE_NAMES) - {
+            ng.REFERENCE, "CMS (draft)"}
 
     def test_a_link_to_a_service_opens_the_services(self, monkeypatch):
         monkeypatch.setattr(gf.nextgen_bs, "configured", lambda: True)
@@ -727,7 +773,7 @@ class TestPage:
         assert "class='panel'" in drawn                         # Drogas' window
         assert "Partially" not in drawn and "To be Updated" not in drawn
         assert [r.options for r in at.radio] == [["By Business Unit", "By Service"]]
-        assert any("not counted here: CIAM (21 tests)" in c.value for c in at.caption)
+        assert any("not counted here: 461 tests in 2 runs" in c.value for c in at.caption)
 
     def test_a_failure_shows_an_error_and_no_figure(self):
         at = _draw(fails="HTTP 500")

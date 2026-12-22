@@ -421,9 +421,8 @@ _AFFECTS_FIGURES = [
 ]
 _HYGIENE = [
     ("ng_outside", "Regression cases outside the plan",
-     f"In the folders of the services counted, tagged for the regression and not marked Not "
-     f"applicable, but in none of the runs counted of {nextgen_bs.PLAN}. The plan decides what "
-     f"is counted, so they are in no figure."),
+     f"Tagged for the regression and not marked Not applicable, but in no run of "
+     f"{nextgen_bs.PLAN}. The plan decides what is counted, so they are in no figure."),
     ("playwright_migration", "Playwright migration to finish",
      "Cases labelled `playwright` whose status fields disagree with the label: "
      "no automated status (so they count as Backlog, not Playwright), or a "

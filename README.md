@@ -91,10 +91,11 @@ automated. `src/nextgen_bs.py` turns the plan into the frames the Website's base
 made of, so the table, the Business Unit's window, the downloads and the coverage by area
 (BrowserStack's folders) are the same code. *By Service* cuts the same rows by service.
 
-The services counted are in `SERVICES`, by the identifier of their sub-plan: a service
-added to the plan is named under the table until it is added there. A sub-plan that is
-missing or empty is an error, never a lower total. The Automation Status of the cases
-decides nothing; where it contradicts the plan, **Data quality** lists the tests.
+The whole plan is counted. `_SERVICE_OF_PLAN` only gives the sub-plans their name and
+order on the page: a new one is a new row, under its own name, and one that disappears is
+named under the table. Left out are the runs of no Business Unit on this dashboard. The
+Automation Status of the cases decides nothing; where it contradicts the plan, **Data
+quality** lists the tests.
 
 It is **read-only** (the module can only issue GET requests) and offered only once both
 keys are in the secrets. Add, above any `[table]`:
@@ -213,7 +214,7 @@ never disagree with each other.
 | Scope | What's in the baseline | Device |
 |---|---|---|
 | 🌐 Website | cases labelled `big_regr_desktop` / `big_regr_mobile` | from the label (Desktop / Mobile) |
-| 🧩 Next Gen | the tests of BrowserStack's plan TP-132, for the services counted | none: one row per test, in the run of a Business Unit |
+| 🧩 Next Gen | the tests of BrowserStack's plan TP-132 | none: one row per test, in the run of a Business Unit |
 | 📱 Mobile App | cases with Priority High (No Regression) or Highest (Smoke) | iOS and Android, in every market of the BU (case × platform × market) |
 
 Each baseline row is classified — first match wins:

@@ -87,10 +87,12 @@ Business Unit, and a row here is one test of one run. Its result in the plan dec
 **Passed**, **Passed (stubbed)** and **Passed with issue** are Automated, **Not
 Applicable** is Not Applicable, anything else is Backlog, still to be automated. The case's
 own Automation Status decides nothing: where it says otherwise the page says for how many
-tests, and Data quality lists them. Six services are counted; what else the plan holds,
-and the runs of no Business Unit of this dashboard, is named under the table. **By
-Service** cuts the same rows by service instead of by Business Unit, so both tables have
-one total; a run that covers its service for everybody at once is "Not split by BU".
+tests, and Data quality lists them. The whole plan is counted, the CMS draft and the
+reference backlog included; some tests of the reference are also in the run of a service,
+and the page says how many are counted twice. Only the runs of no Business Unit of this
+dashboard are left out, and named under the table. **By Service** cuts the same rows by
+service instead of by Business Unit, so both tables have one total; a run that covers its
+service for everybody at once is "Not split by BU".
 There is no device, framework, country or Production Sanity here. *Coverage* has the Not
 Applicable in its denominator, as everywhere; the smaller figure leaves them out.
 (Until 22 December 2026 the rows were the regression cases, one per country, read from
@@ -101,7 +103,7 @@ the cases' own fields: that figure and this one do not measure the same thing.)
 | Scope | What's in the baseline | Device |
 |---|---|---|
 | 🌐 Website | cases labelled `big_regr_desktop` / `big_regr_mobile` | from the label (Desktop / Mobile) |
-| 🧩 Next Gen | the tests of BrowserStack's plan TP-132, for the six services counted | none: one row per test, in the run of a Business Unit |
+| 🧩 Next Gen | the tests of BrowserStack's plan TP-132 | none: one row per test, in the run of a Business Unit |
 | 📱 Mobile App | cases with **Priority High** (No Regression) **or Highest** (Smoke) | **both** platforms, iOS and Android, in **every market** of the BU: one row per case × platform × market |
 
 The Mobile App baseline reads a case's status whatever its TestRail Type, and has

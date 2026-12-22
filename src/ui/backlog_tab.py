@@ -2392,15 +2392,19 @@ def _unconfirmed_note(name: str = "") -> str:
 
 def _nextgen_notes() -> list[str]:
     """What the reader of Next Gen's table has to know that no row of it says."""
-    others, tests, runs = nextgen_bs.not_counted()
     notes = [note] if (note := _unconfirmed_note()) else []
-    left = []
-    if others:
-        left.append(", ".join(f"{k} ({v:,} tests)" for k, v in others.items()))
+    twice, settled = nextgen_bs.counted_twice()
+    if twice:
+        notes.append(
+            f"{twice:,} tests of the {nextgen_bs.REFERENCE} are also in the run of a service, so "
+            f"they are counted twice; {settled:,} of them are still to be automated in the "
+            f"reference and already automated or Not Applicable in the service.")
+    tests, runs = nextgen_bs.not_counted()
     if tests:
-        left.append(f"{tests:,} tests in {runs:,} runs of no Business Unit on this dashboard")
-    if left:
-        notes.append(f"In {nextgen_bs.PLAN} but not counted here: {'; '.join(left)}.")
+        notes.append(f"In {nextgen_bs.PLAN} but not counted here: {tests:,} tests in {runs:,} "
+                     f"runs of no Business Unit on this dashboard.")
+    if gone := nextgen_bs.without_tests():
+        notes.append(f"No test in {nextgen_bs.PLAN} any more, so in no total: {', '.join(gone)}.")
     if new := nextgen_bs.new_results():
         notes.append(f"Counted as still to be automated, because nobody has said what they mean: "
                      f"tests with the result {', '.join(new)}.")
