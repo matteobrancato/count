@@ -287,8 +287,9 @@ and draws the loading box.
 The TestRail payloads are persisted to disk, so a restart does not cost a
 reload; derived frames are cached in memory until the next reading. On startup
 `warmup_cache()` fetches every Website suite in parallel and pre-computes the
-expansion, so switching tabs is instant. There the Mobile App scope is deferred — it
-loads the first time someone selects it; a refresh reads it with the rest.
+expansion, so switching tabs is instant. Mobile App's suites
+follow in the background once the page is there; whoever opens it before then sees
+the loading box, never another scope's table. A refresh reads both together.
 
 **The reload is bounded by TestRail's API limit, not by the app.** The limit has
 moved a lot (about 180 requests/minute until August 2026, 5 from mid-August, 20

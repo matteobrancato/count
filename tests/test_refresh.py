@@ -175,14 +175,14 @@ class TestWhoAsksForNewNumbers:
     def test_yesterdays_numbers_stay_while_todays_are_read(self, seen, monkeypatch):
         old = time.time() - 2 * DAY
         monkeypatch.setattr(freshness, "stamp", lambda: old)
-        monkeypatch.setattr(freshness, "_ready_for", old)
+        monkeypatch.setattr(freshness, "_ready_for", {"mobile_app": old})   # any will do
         assert freshness.roll_over_if_new_day() is False
-        assert seen == ["read beside"] and freshness.is_ready()
+        assert seen == ["read beside"] and freshness.is_ready("mobile_app")
 
     def test_a_process_with_nothing_to_show_loads_as_before(self, seen, monkeypatch):
         stamps = [time.time() - 2 * DAY]
         monkeypatch.setattr(freshness, "stamp", lambda: stamps[0])
-        monkeypatch.setattr(freshness, "_ready_for", None)
+        monkeypatch.setattr(freshness, "_ready_for", {})
         assert freshness.roll_over_if_new_day() is True
         assert seen == ["cleared"]
 
@@ -193,7 +193,7 @@ class TestWhoAsksForNewNumbers:
         for name, source in (("next_gen", nextgen_bs), ("martech", martech)):
             monkeypatch.setattr(source, "forget", lambda name=name: seen.append(name))
             freshness.note_read(name, time.time())
-        monkeypatch.setattr(freshness, "is_ready", lambda: True)
+        monkeypatch.setattr(freshness, "is_ready", lambda _scope: True)
         freshness.ask_for_new("next_gen")
         assert seen == ["next_gen"] and freshness.read_at("next_gen") is None
         freshness.ask_for_new("martech")

@@ -201,8 +201,7 @@ def render() -> None:
     if not rules:
         st.info(f"No rules defined for {scope_lbl}.")
         return
-    with st.spinner("📱 Loading Mobile App data — first load can take ~30-60s, "
-                    "then it's cached…" if scope == "mobile_app" else "Loading…"):
+    with st.spinner("Loading…"):
         result = evaluate_rules(tuple(r.name for r in rules))
     automated_all = result.automated
     if scope == "mobile_app":

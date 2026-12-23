@@ -758,7 +758,7 @@ class TestScope:
 
         from src import freshness
         assert set(freshness.OWN_SOURCE) == {"next_gen", "martech"}
-        assert "cold = not_loaded and scope not in freshness.OWN_SOURCE" in pathlib.Path(
+        assert "cold = not ready and scope not in freshness.OWN_SOURCE" in pathlib.Path(
             "app.py").read_text(encoding="utf-8")
 
     def test_the_overview_is_not_offered_where_it_has_nothing_to_count(self):

@@ -3435,9 +3435,27 @@ class TestASecondVisitorSeesTheDownload:
         from src import testrail_client as trc
         self._stub(monkeypatch, trc, threading.Event())
         monkeypatch.setattr(trc, "_WARMED_AT", time.time())       # warm, idle
+        monkeypatch.setattr(trc, "_warmed_suites", {1, 2})
         t0 = time.time()
         trc.prefetch_all_suites([1, 2])
         assert time.time() - t0 < 0.1
+
+
+    def test_other_suites_are_not_warm_because_the_first_ones_are(self, monkeypatch):
+        """Mobile App's come after the Website's, the same day: skipped as warm, they
+        were read one by one behind a page that did not say so."""
+        import threading
+
+        from src import testrail_client as trc
+        gate = threading.Event()
+        gate.set()
+        self._stub(monkeypatch, trc, gate)
+        monkeypatch.setattr(trc, "_warmed_suites", set())
+        read = []
+        monkeypatch.setattr(trc, "fetch_cases", lambda p, s: read.append(s) or [])
+        for suites in ([1, 2], [3], [1, 2], [3]):
+            trc.prefetch_all_suites(suites)
+        assert sorted(read) == [1, 2, 3]
 
 
 class TestARateLimitPauseIsNamed:

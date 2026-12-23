@@ -776,11 +776,12 @@ def prebuild_in_background() -> bool:
 
 
 def _prebuild_derived() -> None:
-    """Every BU's tile evidence, Next Gen and Martech, then Dexter's snapshot while
-    the assistant is on.  No request to the main TestRail: the evidence and the
-    snapshot read the expansion the warm-up just cached.  The
-    evidence comes first: it is what the first click on a BU waits for."""
+    """Every BU's tile evidence, Next Gen and Martech, Mobile App when this process has
+    not read it yet, then Dexter's snapshot while the assistant is on.  The evidence
+    comes first: it is what the first click on a BU waits for.  It reads the Website's
+    expansion, which is there unless the first visitor opened Mobile App."""
     t0 = time.time()
+    _load_unread("website")
     # This loop used to call `_tile_exports`, deleted on 2026-07-30: the import
     # failed on every run for two months and a bare `pass` swallowed it.
     try:
@@ -805,6 +806,7 @@ def _prebuild_derived() -> None:
                 read()
         except Exception as exc:                                        # noqa: BLE001
             logger.warning("Pre-reading %s failed (read again when opened): %s", name, exc)
+    _load_unread("mobile_app")
     t1 = time.time()
     if features.AI_ASSISTANT:
         try:
@@ -816,6 +818,18 @@ def _prebuild_derived() -> None:
                    t1 - t0, time.time() - t1)
 
 
+def _load_unread(scope: str) -> None:
+    """Load *scope* unless this process has it: whoever opens it next finds it there."""
+    from . import freshness
+    if freshness.is_ready(scope):
+        return
+    try:
+        warmup_cache(scope)
+        freshness.mark_ready(scope)
+    except Exception:                                                   # noqa: BLE001
+        logger.exception("Loading %s in the background failed (loaded when opened)", scope)
+
+
 def _pause_note() -> str:
     """" · ⏳ TestRail pause, resuming in 42s" while the pool is cooling down
     after a 429, else "".  Seen live: the request counter stood still for
@@ -824,14 +838,18 @@ def _pause_note() -> str:
     return f" · ⏳ TestRail pause, resuming in {wait:.0f}s" if wait >= 2 else ""
 
 
-def warmup_cache(on_step=None, on_label=None) -> None:
-    """Pre-fetch ALL data and pre-cache ALL rule evaluations at startup.
+def warmup_cache(scope: str = "website", on_step=None, on_label=None) -> None:
+    """Pre-fetch the data of *scope* and pre-cache its rule evaluation.
 
     Two-phase warm-up:
       1. Fetch raw cases + sections for every suite in parallel (API layer).
-      2. Run evaluate_rules() for every scope so the Python expansion/matching
-         is also cached.  All subsequent tab renders (Overview, Backlog, Coverage)
-         hit the @st.cache_data cache and return instantly.
+      2. Run evaluate_rules() so the Python expansion/matching is also cached.  All
+         subsequent renders (Overview, Backlog, Coverage) hit the cache and return
+         instantly.
+
+    A scope at a time, and the Website first: Mobile App has suites of its own (7 of the
+    15), which nobody waits for unless Mobile App is what they opened
+    (`_prebuild_derived` reads them once the page is there).
 
     *on_step* is an optional callback(str) — the UI passes one to surface a
     verbose, step-by-step loading status so the wait feels shorter.
@@ -859,13 +877,9 @@ def warmup_cache(on_step=None, on_label=None) -> None:
         if on_step:
             on_step(msg)
 
-    # The Website only (the Backlog baseline and every default view need it).  Mobile App — 7 of 16 suites, nearly half
-    # the rate-limit-bound download — is DEFERRED: it loads on demand the first
-    # time someone selects the Mobile App scope (Coverage shows a
-    # spinner for that one-time fetch).
-    core_rules = [r for r in ALL_RULES if r.scope == "website"]
-    suite_ids = sorted({r.suite_id for r in core_rules})
-    n_bu = len({r.bu for r in core_rules})
+    rules = [r for r in ALL_RULES if r.scope == scope]
+    suite_ids = sorted({r.suite_id for r in rules})
+    n_bu = len({r.bu for r in rules})
 
     # Phase 1 – parallelised API fetch.  These two messages bracket the single
     # (longest) blocking call, so the accurate "Downloading…" line is what shows
@@ -900,43 +914,37 @@ def warmup_cache(on_step=None, on_label=None) -> None:
         on_label("⚡ Loading dashboard data…")
     step("🏷 Resolving custom fields, labels & sections…")
 
-    # Phase 2 – pre-cache the Python processing per scope.  Same rule-name tuples
-    # the Overview / Backlog tabs use, so every render shares one cached result.
-    _pretty = {"website": "Website"}
-    scopes = ["website"]
+    # Phase 2 – pre-cache the Python processing.  Same rule-name tuple the Overview /
+    # Backlog tabs use, so every render shares one cached result.
     global _PROGRESS_HOOK
-    for scope in scopes:
-        step(f"🧮 Expanding coverage rules — {_pretty.get(scope, scope)}…")
-        rules = [r for r in ALL_RULES if r.scope == scope]
-        if rules:
-            _t_exp = _time.time()
-            _scope_lbl = _pretty.get(scope, scope)
+    label = {"website": "Website", "mobile_app": "Mobile App"}[scope]
+    step(f"🧮 Expanding coverage rules — {label}…")
+    _t_exp = _time.time()
 
-            # Loop variables bound as defaults: the hook is invoked within this
-            # iteration today, but binding keeps it correct if that ever changes.
-            def _exp_progress(done: int, total: int, _name: str,
-                              lbl: str = _scope_lbl, t0: float = _t_exp) -> None:
-                if not on_label:
-                    return
-                # Rule expansion is pure Python UNLESS the pre-warm was skipped
-                # or failed, in which case each rule quietly downloads its own
-                # suite.  Carrying the request counter here is what tells those
-                # two apart on screen: a rule counter that has not moved in a
-                # minute next to a request counter that has is a slow download,
-                # not a hang.  Without it this is the line the log used to sit
-                # on for half an hour with nothing to show for it.
-                served = f" · {tr.requests_served()} requests"
-                on_label(f"⚡ Loading dashboard data… · 🧮 {lbl} "
-                         f"rule {done}/{total}{served} "
-                         f"· {int(_time.time() - t0)}s{_pause_note()}")
+    def _exp_progress(done: int, total: int, _name: str) -> None:
+        # Rule expansion is pure Python UNLESS the pre-warm was skipped
+        # or failed, in which case each rule quietly downloads its own
+        # suite.  Carrying the request counter here is what tells those
+        # two apart on screen: a rule counter that has not moved in a
+        # minute next to a request counter that has is a slow download,
+        # not a hang.  Without it this is the line the log used to sit
+        # on for half an hour with nothing to show for it.
+        served = f" · {tr.requests_served()} requests"
+        on_label(f"⚡ Loading dashboard data… · 🧮 {label} "
+                 f"rule {done}/{total}{served} "
+                 f"· {int(_time.time() - _t_exp)}s{_pause_note()}")
 
-            _PROGRESS_HOOK = _exp_progress
-            try:
-                evaluate_rules(tuple(r.name for r in rules))
-            finally:
-                _PROGRESS_HOOK = None
-            if on_label:
-                on_label("⚡ Loading dashboard data…")
+    # The hook is one for the process: a warm-up nobody watches leaves it to one that
+    # somebody does.
+    if on_label:
+        _PROGRESS_HOOK = _exp_progress
+    try:
+        evaluate_rules(tuple(r.name for r in rules))
+    finally:
+        if on_label:
+            _PROGRESS_HOOK = None
+    if on_label:
+        on_label("⚡ Loading dashboard data…")
 
     # Phase 3 – pre-build the derived layers while the data is hot, so the
     # Backlog tab renders instantly and Dexter's first reply doesn't pay the
@@ -944,8 +952,9 @@ def warmup_cache(on_step=None, on_label=None) -> None:
     # they build lazily on first use.
     step("📊 Building the backlog summary…")
     try:
-        from .ui.backlog_tab import _backlog_data
-        _backlog_data()
+        from .ui import backlog_tab
+        (backlog_tab._mapp_backlog_data if scope == "mobile_app"
+         else backlog_tab._backlog_data)()
     except Exception:                                                   # noqa: BLE001
         logger.exception("warmup: backlog summary pre-build failed")
     # NOTE: Dexter's coverage brief is deliberately NOT built here — it costs

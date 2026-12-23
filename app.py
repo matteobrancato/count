@@ -114,7 +114,7 @@ def _overview_dialog() -> None:
     while it is open: as a tab it re-ran on every visit, and it answers a
     question people ask now and then, not the one they open the page for."""
     refresh_note.window_drawn()
-    if not freshness.is_ready():
+    if not freshness.is_ready(global_filter.current()[0]):
         st.caption("Available once the data has finished loading.")
         return
     overview_tab.render()
@@ -149,8 +149,7 @@ def _utility_bar(scope: str):
 
     def finish() -> None:
         read_at = freshness.read_at(scope)
-        ready = (read_at is not None if scope in freshness.OWN_SOURCE
-                 else freshness.is_ready())
+        ready = freshness.is_ready(scope)
         refresh_note.page_says(scope, read_at)
         with data:
             if read_at is not None:
@@ -234,8 +233,8 @@ if features.LEAKAGE:
 _LABELS = [label for label, _fn, _anim in _SECTIONS]
 
 
-def _warm_up(cold: bool) -> None:
-    """Make sure the day's data is loaded, showing the loader if it is not.
+def _warm_up(scope: str, cold: bool) -> None:
+    """Make sure the data of *scope* is loaded, showing the loader if it is not.
 
     Warm: nothing at all.  Each section asks for the data it uses and gets a
     cache hit; calling the warm-up anyway cost 0.13-0.17 s on EVERY click,
@@ -257,7 +256,7 @@ def _warm_up(cold: bool) -> None:
                 st.container(key="warmup_status"), \
                 st.status("⚡ Loading dashboard data…", expanded=True) as status:
             warmup_cache(
-                on_step=status.write,
+                scope, on_step=status.write,
                 # `expanded=True` on EVERY label update.  Without it Streamlit
                 # 1.59 re-sends the block with `expanded` cleared, and the
                 # frontend reads that as closed: the first progress tick
@@ -273,7 +272,7 @@ def _warm_up(cold: bool) -> None:
         # already warm used to be told "Dashboard loaded in 0 sec."
         if elapsed >= 2:
             st.toast(f"Dashboard loaded in {elapsed:.0f} sec.", icon="✅")
-        freshness.mark_ready()
+        freshness.mark_ready(scope)
     except Exception:  # noqa: BLE001
         logger.exception("Warm-up failed")
         st.warning("⚠️ Part of the data pre-load failed — sections will load "
@@ -298,7 +297,6 @@ def main() -> None:
             freshness.roll_over_if_new_day()
     except Exception:  # noqa: BLE001 — yesterday's numbers beat a blank page
         logger.exception("Daily rollover failed; serving the cached numbers")
-    not_loaded = not freshness.is_ready()
 
     if features.AI_ASSISTANT:
         # Render the floating chat FIRST — Streamlit renders incrementally, so
@@ -331,7 +329,22 @@ def main() -> None:
     scope, _ = global_filter.current()
     # Next Gen and Martech are read from elsewhere, in seconds: whoever opens one of
     # them in a process that has just started does not sit through TestRail's download.
-    cold = not_loaded and scope not in freshness.OWN_SOURCE
+    ready = freshness.is_ready(scope)
+    cold = not ready and scope not in freshness.OWN_SOURCE
+    with st.container() if ready else isolation.clean_area():
+        _page(scope, ready, cold)
+
+    # Pre-builds, only on the run that just loaded the data: once they are built
+    # they serve every session, and even cache hits cost a little.
+    if cold:
+        _prebuild()
+
+    _report_timings(time.perf_counter() - _t_main)
+
+
+def _page(scope: str, ready: bool, cold: bool) -> None:
+    """What is under the top bar: the utility bar and the section on screen.  *ready*:
+    this process has the numbers of *scope*; *cold*: it has to load them from TestRail."""
     if len(_SECTIONS) > 1:
         # Wrap the tab bar in a relative-positioned zone so the utility bar can
         # be pinned to its top-right (= the tab row), reliably level with the tabs.
@@ -353,8 +366,7 @@ def main() -> None:
 
     # With the numbers there (every run but the one that loads them) the bar comes
     # first: left for last, it fades while a Business Unit's window is being drawn.
-    bar_first = not cold and freshness.read_at(scope) is not None
-    if bar_first:
+    if ready:
         finish_bar()
 
     label, render_fn, anim_key = _SECTIONS[open_index]
@@ -364,7 +376,7 @@ def main() -> None:
             # screen, so the loader shows where the user is looking and the
             # page is never blank.  Data stays shared: switching tab renders,
             # it does not re-download.
-            _warm_up(cold)
+            _warm_up(scope, cold)
             _render_isolated(render_fn, label, anim_key)
     except Exception as exc:  # noqa: BLE001 — global safety net, never crash the app
         isolation.rerun_if_overtaken()
@@ -372,15 +384,8 @@ def main() -> None:
         st.error(f"Unexpected error: {exc}")
         with st.expander("Traceback"):
             st.code(traceback.format_exc())
-    if not bar_first:
+    if not ready:
         finish_bar()
-
-    # Pre-builds, only on the run that just loaded the data: once they are built
-    # they serve every session, and even cache hits cost a little.
-    if cold:
-        _prebuild()
-
-    _report_timings(time.perf_counter() - _t_main)
 
 
 def _prebuild() -> None:

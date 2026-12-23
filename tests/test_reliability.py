@@ -286,29 +286,69 @@ class TestMartechSaysWhatItLeavesOut:
 class TestReadiness:
     @pytest.fixture(autouse=True)
     def _fresh(self, monkeypatch):
-        monkeypatch.setattr(freshness, "_ready_for", None)
+        monkeypatch.setattr(freshness, "_ready_for", {})
         self.now = [1.0]
         monkeypatch.setattr(freshness, "stamp", lambda: self.now[0])
 
     def test_one_load_makes_the_page_ready_for_everyone(self):
-        assert not freshness.is_ready()
-        freshness.mark_ready()
-        assert freshness.is_ready()                    # no session involved
+        assert not freshness.is_ready("website")
+        freshness.mark_ready("website")
+        assert freshness.is_ready("website")           # no session involved
 
     def test_new_numbers_send_everyone_back_to_the_loader(self):
-        freshness.mark_ready()
+        freshness.mark_ready("website")
         self.now[0] = 2.0                              # the rollover, or ↻
-        assert not freshness.is_ready()
+        assert not freshness.is_ready("website")
+
+    def test_the_website_loaded_does_not_make_mobile_app_ready(self, monkeypatch):
+        """In a process that has just started Mobile App's suites are still to be read:
+        for ten minutes the Website's table stood under its name (2026-12-24)."""
+        freshness.mark_ready("website")
+        assert not freshness.is_ready("mobile_app")
+        monkeypatch.setattr(freshness, "_own_reads", {"martech": 1.0})
+        assert freshness.is_ready("martech") and not freshness.is_ready("next_gen")
+
+    def test_mobile_app_is_read_in_the_background_after_the_website(self, monkeypatch):
+        from src import martech, nextgen_bs, rules_engine
+        did = []
+        monkeypatch.setattr(rules_engine, "warmup_cache", lambda scope: did.append(scope))
+        monkeypatch.setattr(bl, "_tile_evidence", lambda *_a: None)
+        for source in (martech, nextgen_bs):
+            monkeypatch.setattr(source, "configured", lambda: False)
+        freshness.mark_ready("website")
+        rules_engine._prebuild_derived()
+        rules_engine._prebuild_derived()                       # once is enough
+        assert did == ["mobile_app"] and freshness.is_ready("mobile_app")
+
+    def test_numbers_on_their_way_find_the_place_empty(self, monkeypatch):
+        """What clears the last table: Streamlit gives a container drawn again the
+        content of the one before, unless a block of another type came in between, and
+        that one has to survive the queue, which drops what is replaced unsent."""
+        import streamlit.testing.v1.local_script_runner as runner
+        from streamlit.testing.v1 import AppTest
+        sent, parse = [], runner.parse_tree_from_messages
+        monkeypatch.setattr(runner, "parse_tree_from_messages",
+                            lambda msgs: sent.extend(msgs) or parse(msgs))
+
+        def page():
+            from src.ui import isolation
+            isolation.clean_area().text("the loader")
+        assert AppTest.from_function(page).run().text[0].value == "the loader"
+        here = [m for m in sent if m.HasField("delta") and list(m.metadata.delta_path) == [0, 0]]
+        blocks = [m.delta.add_block.WhichOneof("type") for m in here]
+        assert len(blocks) == 2 and None not in blocks and blocks[0] != blocks[1], blocks
+        src = (ROOT / "app.py").read_text(encoding="utf-8")
+        assert "with st.container() if ready else isolation.clean_area():" in src
 
     def test_the_part_that_needs_the_numbers_is_drawn_after_them(self):
         """Drawn before the load, "Data quality" answered "available once the data
         has finished loading" with the numbers already on screen — and a popover
         does not rerun the page, so that was the answer until another click."""
         src = (ROOT / "app.py").read_text(encoding="utf-8")
-        main = src[src.index("def main()"):src.index("def _prebuild()")]
-        after_the_load = main[main.index("_warm_up(cold)"):]
-        assert "if not bar_first:\n        finish_bar()" in after_the_load
-        assert "bar_first = not cold and " in main
+        page = src[src.index("def _page("):src.index("def _prebuild()")]
+        before, after = page.split("_warm_up(scope, cold)")
+        assert "if ready:\n        finish_bar()" in before
+        assert "if not ready:\n        finish_bar()" in after
         bar = src[src.index("def _utility_bar("):src.index("def _creds_ok()")]
         assert bar.index("def finish()") < bar.index("finding_count(")
 

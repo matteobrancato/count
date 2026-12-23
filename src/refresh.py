@@ -95,6 +95,7 @@ def put_on_the_page(payloads: dict[tuple, bytes], read_at: float) -> None:
     A page asked for in these few seconds waits for them behind the loading box."""
     from .rules_engine import prebuild_in_background, warmup_cache
     tr.adopt(payloads, clear=lambda: freshness.clear_everything(read_at))
-    warmup_cache()
-    freshness.mark_ready()
+    for scope in freshness.TESTRAIL_SCOPES:
+        warmup_cache(scope)
+        freshness.mark_ready(scope)
     prebuild_in_background()

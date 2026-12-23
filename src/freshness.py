@@ -88,25 +88,30 @@ def as_of(ts: float) -> str:
 
 
 # ── is it ready? ──────────────────────────────────────────────────────────────
-# The stamp of the numbers this PROCESS has loaded and computed.  It used to be a
+# {scope: the stamp of its numbers this PROCESS has loaded and computed}.  A scope at a
+# time, because a process that has just started loads the Website first: Mobile App, with
+# suites of its own, passed for loaded as soon as the Website was, and whoever opened it
+# in the next minutes read the Website's table under its name (2026-12-24).  It used to be a
 # flag of each session, so everybody's first visit went through the loader's path
 # with the numbers already there, and the page drew itself as if they were not.  A
 # module global is the right lifetime twice over: every session shares it, and it
 # goes with the module when a deploy reloads `src/` — which is exactly when the
 # computed numbers are dropped and the loader is needed again.
-_ready_for: float | None = None
+TESTRAIL_SCOPES = ("website", "mobile_app")
+_ready_for: dict[str, float] = {}
 
 
-def is_ready() -> bool:
-    """Whether the numbers of the current stamp are loaded in this process.  A
-    clear (the daily rollover, or ↻ pressed by anyone) moves the stamp, and sends
-    EVERY open session back through the visible loader."""
-    return _ready_for is not None and _ready_for == stamp()
+def is_ready(scope: str = "website") -> bool:
+    """Whether the numbers of *scope* are loaded in this process, for the current stamp.
+    A clear moves the stamp, and sends EVERY open session back through the visible
+    loader.  A scope with a source of its own is ready once that has been read."""
+    if scope in OWN_SOURCE:
+        return read_at(scope) is not None
+    return scope in _ready_for and _ready_for[scope] == stamp()
 
 
-def mark_ready() -> None:
-    global _ready_for
-    _ready_for = stamp()
+def mark_ready(scope: str) -> None:
+    _ready_for[scope] = stamp()
 
 
 # When the scopes with a source of their own were last read: Martech (a plan on
@@ -166,7 +171,7 @@ def ask_for_new(scope: str) -> None:
     from . import refresh  # lazy: it imports this module
     if scope in OWN_SOURCE:
         _forget_own_source(scope)
-    elif is_ready():
+    elif is_ready(scope):
         refresh.start()
     else:
         clear_everything()
@@ -260,7 +265,7 @@ def roll_over_if_new_day() -> bool:
             _forget_own_source(scope)
     if business_day(stamp()) == today:
         return False
-    if is_ready():
+    if any(is_ready(scope) for scope in TESTRAIL_SCOPES):
         from . import refresh  # lazy: it imports this module
         refresh.start()
         return False

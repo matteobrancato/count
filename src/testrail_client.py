@@ -631,6 +631,9 @@ def resolve_project_id(suite_id: int) -> int:
 # re-warms on a timer any more.
 _WARMED_AT = 0.0
 _WARM_INTERVAL = float(DAY_TTL)
+# The suites those pre-warms covered: the Website's and Mobile App's come one after the
+# other, and the second is not done because the first is.
+_warmed_suites: set[int] = set()
 
 # Whether a download is running right now, and how far it has got — shared, so
 # a session that arrives while another one is downloading can SHOW that
@@ -684,7 +687,7 @@ def prefetch_all_suites(suite_ids: list[int], on_progress=None) -> None:
     every couple of seconds — from THIS thread, never from a worker, so the UI
     call is always made where Streamlit expects it.
     """
-    global _WARMED_AT, _warm_failures
+    global _WARMED_AT, _warm_failures, _warmed_suites
 
     def report(done: int, total: int) -> None:
         if not on_progress:
@@ -696,20 +699,24 @@ def prefetch_all_suites(suite_ids: list[int], on_progress=None) -> None:
             # must not abort a download the other sessions are waiting on.
             pass
 
-    # Claim the download and mark it running in ONE step, so no session can
-    # see "warmed" before the running flag is up.
-    with _PREFETCH_LOCK:
-        claimed = time.time() - _WARMED_AT >= _WARM_INTERVAL
-        if claimed:
+    while True:
+        # Someone else's download — follow it to its end.  No wait at all when
+        # nothing is running.
+        while not _PREFETCH_IDLE.wait(_PROGRESS_TICK):
+            report(*_prefetch_progress)
+        # Claim the download and mark it running in ONE step, so no session can
+        # see "warmed" before the running flag is up.
+        with _PREFETCH_LOCK:
+            if not _PREFETCH_IDLE.is_set():
+                continue                     # another one began in between
+            held = time.time() - _WARMED_AT < _WARM_INTERVAL
+            if held and _warmed_suites >= set(suite_ids):
+                return                       # the data is simply warm
+            _warmed_suites = (_warmed_suites if held else set()) | set(suite_ids)
             _WARMED_AT = time.time()
             _prefetch_progress[:] = [0, 0]
             _PREFETCH_IDLE.clear()
-    if not claimed:
-        # Someone else's download — follow it, then return.  Returns at once
-        # when nothing is running (the data is simply warm).
-        while not _PREFETCH_IDLE.wait(_PROGRESS_TICK):
-            report(*_prefetch_progress)
-        return
+            break
 
     failures = 0
     started, served_at_start = time.time(), _S.requests_served

@@ -1161,8 +1161,7 @@ def _ext_prod_sanity_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.Data
 def _mapp_backlog_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
                                   dict[tuple[str, str], pd.DataFrame]]:
     """The Mobile-App baseline pipeline, kept SEPARATE from `_backlog_data` so the
-    Website's numbers (All-BU table, Dexter) stay untouched.  Loaded lazily — mobile_app is deferred from the start-up warm-up,
-    so this only fetches when the user actually opens the Mobile App scope.
+    Website's numbers (All-BU table, Dexter) stay untouched.  Its suites are read after the Website's (`rules_engine.warmup_cache`).
     Rows are case × platform × market since 2026-10-06 (`_expand_mapp_baseline`);
     Streamlit keys this cache on THIS function's source, so a change to the
     expansion needs a change here too, or yesterday's rows are served."""
@@ -2441,9 +2440,7 @@ def _nextgen_notes() -> list[str]:
 def _load_run(run: str, scope: str, by: str = BY_BU):
     """(summary, expanded_by_bu, auto_by_bu) for the run, or None after saying
     why there is nothing to show."""
-    spinner = ("📱 Computing Mobile App backlog — first load can take ~30-60s, "
-               "then it's cached…" if scope == "mobile_app"
-               else "Reading Next Gen from BrowserStack…" if scope == "next_gen"
+    spinner = ("Reading Next Gen from BrowserStack…" if scope == "next_gen"
                else f"Computing {run}…")
     try:
         with st.spinner(spinner):

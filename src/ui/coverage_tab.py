@@ -931,15 +931,7 @@ def _coverage_for(scope: str, bu_choice: str) -> None:
     if scope == "next_gen":
         _nextgen_coverage(bu_choice)
         return
-    # Mobile App is not pre-warmed (deferred from the start-up download): the
-    # first visit fetches its 7 suites live — show an honest spinner for that
-    # one-time wait.  Warm visits fall through instantly.
-    if scope == "mobile_app":
-        with st.spinner("📱 Loading Mobile App data — first time can take "
-                        "~30-60s, then it's cached…"):
-            status, non_dep, auto_bu = _bu_frames(scope, bu_choice)
-    else:
-        status, non_dep, auto_bu = _bu_frames(scope, bu_choice)
+    status, non_dep, auto_bu = _bu_frames(scope, bu_choice)
     if status == "no scope data":
         st.info("No data loaded for this scope.")
         return

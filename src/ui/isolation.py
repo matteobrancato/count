@@ -51,3 +51,16 @@ def render_isolated(render_fn, label: str, anim_key: str = "") -> None:
         st.error(f"⚠️ {label} could not be rendered: {exc}")
         with st.expander("Technical details"):
             st.code(traceback.format_exc())
+
+
+def clean_area():
+    """A container with nothing of the last run left in it.
+
+    Streamlit hands a container drawn again what the one before it held, until the new
+    content replaces it.  With numbers on their way for minutes, that left the Website's
+    table under "Mobile App" (2026-12-24).  A block of another type in between inherits
+    nothing and hands nothing on; `st.empty` alone does not do it, because an element
+    replaced before it is sent never reaches the browser."""
+    slot = st.empty()
+    slot.expander(" ")
+    return slot.container()
