@@ -207,13 +207,14 @@ mobile); the two parts add up to the whole. Unit and date are shown beside
 them; a coefficient shared by several BUs is marked "(default)". Shown on the
 Big No-Regression baseline only. A BU with no coefficient shows no figure.
 
-@@LEAKAGE@@**Freshness** — the numbers are loaded from TestRail once a day, by the first
-visit of the day, and then served from cache for the rest of it, so every
-other visit is instant.  The "Updated …" label next to the tabs shows their
-real age; the ↻ next to it forces a reload at any time (it re-reads TestRail,
-so it takes a few minutes while TestRail limits its API).
-The Mobile App is read later, the first time somebody opens it that day. Next Gen and
-Martech have a source, and a date, of their own.
+@@LEAKAGE@@**Freshness** — the numbers are read from TestRail once a day, at the first
+visit of the day.  "Data as of", under the title, says when the ones on the page were
+read.  Reading them takes about 15 minutes, because TestRail limits how fast it can be
+asked: until the new ones are all there the page keeps the previous ones, under their
+own date, and then changes them all together.  The ↻ beside the date asks for new
+numbers at any time.
+Next Gen and Martech have a source, and a date, of their own: there the ↻ reads them
+again in a few seconds.
 """.strip()
     .replace("@@LEAKAGE@@", _LEAKAGE_MD if features.LEAKAGE else ""))
 

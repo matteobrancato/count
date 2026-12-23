@@ -189,13 +189,37 @@ class TestWhatTheDateSays:
         other = pd.DataFrame({"case_id": [9], "category": ["unknown"]})
         monkeypatch.setattr(bl, "_backlog_data", lambda: (
             None, {("Savers", "website"): exp, ("Savers", "mobile_app"): other}, {}))
-        data = dq._scan.__wrapped__("website")
+        data = dq._scan_testrail.__wrapped__("website")
         assert data["baseline_no_token"]["case_id"].tolist() == [2]
         assert data["orphan_cases"]["case_id"].tolist() == [5]
         assert data["counted_dead"][["bu", "case_id", "rows"]].values.tolist() == [["Savers", 4, 2]]
         assert data["suspicious_areas"]["cases"].sum() == 2
         assert data["unknown_rows"]["bu"].tolist() == ["Savers"]   # not the other scope's
         assert dq._affecting(data) == 1 + 1 + 1                    # case 2, case 4, one Unknown row
+
+    def test_a_field_that_says_automated_without_its_label_is_listed(self):
+        """Watsons Turkey's C3265414 read "Automated" in TestRail and Backlog here, and
+        nothing on the page said why (2026-12-23)."""
+        import types
+
+        from src.ui import data_quality as dq
+        rule = types.SimpleNamespace(bu="Watsons Turkey", status_field_label="S",
+                                     labels_filter=["playwright"])
+        own = types.SimpleNamespace(bu="Savers", status_field_label="S", labels_filter=[])
+        case = {"title": "t", "url": "", "status_S": "Automated"}
+        raw = pd.DataFrame([
+            {**case, "case_id": 1, "labels": ["big_regr_desktop"]},
+            {**case, "case_id": 2, "labels": ["Playwright"]},                  # has it
+            {**case, "case_id": 3, "labels": []},                              # unknown
+            {**case, "case_id": 4, "labels": [], "status_S": "Not automated"},
+            {**case, "case_id": 5, "labels": []}])                             # by Testim
+        exp = pd.DataFrame({
+            "case_id": [1, 1, 2, 3, 4, 5],
+            "category": ["backlog", "not_applicable", "backlog", "unknown", "backlog", "automated"]})
+        found = dq._automated_without_the_label(raw, [rule, own], {
+            "Watsons Turkey": exp, "Savers": exp})          # Savers' rule wants no label
+        assert found[["bu", "case_id", "says", "missing_label", "counted_as"]].values.tolist() == [
+            ["Watsons Turkey", 1, "Automated", "playwright", "Backlog, Not Applicable"]]
 
     def test_a_case_for_no_bu_here_is_counted_not_listed_as_a_mistake(self, monkeypatch):
         """Its country is filled in; the dashboard has no Business Unit for it."""
@@ -212,7 +236,7 @@ class TestWhatTheDateSays:
                             {**base, "case_id": 3, "multi_countries": ["XYZ", "SD"]}])
         monkeypatch.setattr(bl, "_load_scope", lambda scope: (raw, pd.DataFrame(), [rule]))
         monkeypatch.setattr(bl, "_backlog_data", lambda: (None, {}, {}))
-        data = dq._scan.__wrapped__("website")
+        data = dq._scan_testrail.__wrapped__("website")
         assert data["baseline_no_token"]["case_id"].tolist() == [2, 3]
         assert data["elsewhere"]["cases"].tolist() == [1]
         assert dq._affecting(data) == 2
@@ -220,7 +244,7 @@ class TestWhatTheDateSays:
     def test_every_check_is_shown_once(self):
         from src.ui import data_quality as dq
         keys = [k for k, _t, _d in dq._AFFECTS_FIGURES + dq._HYGIENE]
-        assert len(keys) == len(set(keys)) == 8
+        assert len(keys) == len(set(keys)) == 9
 
     def test_every_run_downloads_under_its_own_name(self, monkeypatch):
         monkeypatch.setattr(bl.freshness, "stamp", lambda: 1_797_840_000.0)

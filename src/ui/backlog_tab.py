@@ -917,7 +917,7 @@ def _build_summary(
     return pd.DataFrame(rows), expanded_by_bu, auto_by_bu
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _backlog_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
                              dict[tuple[str, str], pd.DataFrame]]:
     """The heavy Website baseline pipeline (expand + classify + stats), computed
@@ -1032,7 +1032,7 @@ def _run_meaning(run: str, scope: str) -> str:
 # COPY of every case of the scope, only to keep a few hundred IDs.  Opening
 # the runs one after another stacked those copies; the app restarted right
 # after a sequence like that on 2026-10-02.
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _small_nr_cases(scope: str) -> set[int]:
     """Case IDs carrying the `small_nr` checkbox.
 
@@ -1049,7 +1049,7 @@ def _small_nr_cases(scope: str) -> set[int]:
     return set(raw.loc[raw["small_nr"].fillna(False), "case_id"].astype(int))
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _smoke_cases(scope: str) -> set[int]:
     """Case IDs with priority Highest: Smoke is the regression baseline's
     Highest cases (Matteo, 2026-10-02) — a SUBSET, like Small NR.  "Highest"
@@ -1099,7 +1099,7 @@ def _run_data(run: str, scope: str):
     return pd.DataFrame(rows), small, auto_by_bu
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _prod_sanity_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
                                  dict[tuple[str, str], pd.DataFrame]]:
     """The Production Sanity baseline, kept SEPARATE from `_backlog_data`.
@@ -1141,7 +1141,7 @@ def _with_every_bu(summary: pd.DataFrame) -> pd.DataFrame:
             .sort_values("_o", kind="stable").drop(columns="_o").reset_index(drop=True))
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _ext_prod_sanity_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
                                      dict[tuple[str, str], pd.DataFrame]]:
     """The Extended Production Sanity baseline: cases labelled
@@ -1157,7 +1157,7 @@ def _ext_prod_sanity_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.Data
     return _with_every_bu(summary), expanded_by_bu, auto_by_bu
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _mapp_backlog_data() -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame],
                                   dict[tuple[str, str], pd.DataFrame]]:
     """The Mobile-App baseline pipeline, kept SEPARATE from `_backlog_data` so the
@@ -1541,13 +1541,15 @@ def _tile_evidence(bu: str, scope: str, run: str = RUN_BIG) -> pd.DataFrame:
     2026-12-21: 4.9 s to open a BU for the first time, 1.1 s after that.
     """
     try:
+        if scope == "next_gen":
+            return _nextgen_evidence(bu, nextgen_bs.read_at())
         return _build_tile_evidence(bu, scope, run)
     except Exception:
         logger.exception("Tile evidence unavailable for %s (%s)", bu, scope)
         return pd.DataFrame()
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _build_tile_evidence(bu: str, scope: str, run: str) -> pd.DataFrame:
     """The frame behind `_tile_evidence`, built once per BU, run and refresh.
 
@@ -1568,18 +1570,23 @@ def _build_tile_evidence(bu: str, scope: str, run: str) -> pd.DataFrame:
     on this source like every cached function: changed with the Mobile App
     rows on 2026-10-06 so the files follow the new counts at once.
     """
-    if scope == "next_gen":
-        found = nextgen_bs.evidence(bu)
-        return found if found.empty else found.assign(
-            Category=found["_cat"].map(_CATEGORY_LABELS))[
-                ["Case ID", "Title", "Business Unit", "Service", "Category",
-                 *(c for c in found.columns if c not in (
-                     "Case ID", "Title", "Business Unit", "Service"))]
-            ].sort_values(["Category", "Service", "Business Unit", "Case ID"])
     _summary, expanded_by_bu, auto_by_bu = _run_data(run, scope)
     return _evidence_frame(expanded_by_bu.get((bu, scope)), scope, bu,
                            auto=auto_by_bu.get((bu, scope)),
                            sanity=run in (RUN_PS, RUN_EXT) and scope != "mobile_app")
+
+
+@computed_cache(show_spinner=False)
+def _nextgen_evidence(name: str, read_at: float) -> pd.DataFrame:
+    """The frame behind a tile of Next Gen, for a Business Unit or a service.  *read_at*
+    makes one entry per reading: this source is read again on its own (`forget`)."""
+    found = nextgen_bs.evidence(name)
+    return found if found.empty else found.assign(
+        Category=found["_cat"].map(_CATEGORY_LABELS))[
+            ["Case ID", "Title", "Business Unit", "Service", "Category",
+             *(c for c in found.columns if c not in (
+                 "Case ID", "Title", "Business Unit", "Service"))]
+        ].sort_values(["Category", "Service", "Business Unit", "Case ID"])
 
 
 # What each category means in TestRail terms.  Written from the same constants
@@ -1965,7 +1972,7 @@ def _detail_view(
         st.info(
             "No big_regr cases found for this BU. "
             "Check that cases have the 'big_regr_desktop' / 'big_regr_mobile' "
-            "label — new labels appear at the next data refresh (↻ next to the tabs)."
+            "label — new labels appear at the next reading (↻ beside the date of the data)."
         )
         return
     auto = auto_by_bu.get((bu, scope))
@@ -2286,7 +2293,7 @@ def _summary_table_html(df: pd.DataFrame, num_cols: list[str],
         elif abs(float(r.get("Coverage vs Automatable %", real)) - real) >= 0.05:
             doable = float(r["Coverage vs Automatable %"])
             ex_html = (f"<span class='cov-ex' title='Automated over what can be automated: "
-                       f"the Not Applicable left out.'>excl. Not Applicable "
+                       f"the Not Applicable left out.'>vs Automatable "
                        f"<b style='color:{health_ink(coverage_health(doable)[1])}'>"
                        f"{doable:.1f}%</b></span>")
         cov_cell = (
@@ -2461,7 +2468,7 @@ def _load_run(run: str, scope: str, by: str = BY_BU):
                        "label in TestRail.",
         }.get(run, "No baseline data found. Ensure cases have the "
                    "big_regr_desktop / big_regr_mobile labels in TestRail.")
-             + "  New values appear at the next data refresh (↻ next to the tabs).")
+             + "  New values appear at the next reading (↻ beside the date of the data).")
         return None
     return summary, expanded_by_bu, auto_by_bu
 
@@ -2474,7 +2481,7 @@ def _table_file_name(scope: str, run: str, by: str = BY_BU) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
     slug += "_by_service" if by == BY_SERVICE else ""
     return (f"automation_baseline_{scope}_{slug}_"
-            f"{freshness.business_day(freshness.stamp()):%Y-%m-%d}.csv")
+            f"{freshness.business_day(freshness.read_at(scope) or freshness.stamp()):%Y-%m-%d}.csv")
 
 
 def _open_bu(scope: str, bu: str, run: str) -> None:
@@ -2634,7 +2641,7 @@ def _case_automation(categories: list[str]) -> str:
     return f"Automated on {categories.count('automated')} of {len(categories)}"
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
+@computed_cache(show_spinner=False)
 def _ext_cases() -> dict[tuple[str, str], list[dict]]:
     """{(bu, scope): [case]} for the Extended Production Sanity run: id,
     title, TestRail link, automation and the Jira keys its refs cite — all

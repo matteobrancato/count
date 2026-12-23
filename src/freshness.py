@@ -2,9 +2,10 @@
 
 Asked for on 2026-09-26: load once, then keep it for the whole day, so every
 visit after the first is instant.  So there is no timed refresh any more.  The
-first run of each business day finds numbers stamped on an earlier day, clears
-every cache and reloads from TestRail; every other run that day is a cache hit.
-The ↻ in the freshness bar still forces a reload at any time.
+first run of each business day finds numbers read on an earlier day and starts
+reading new ones, which take their place when they are all there (see `refresh`);
+every other run that day is a cache hit.  The ↻ in the freshness bar asks for new
+numbers at any time.
 
 Everything here lives in an IMPORTED module on purpose.  Streamlit re-executes
 the main script from scratch on every rerun, so module-level state in app.py —
@@ -14,7 +15,9 @@ never protected anything.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
+import inspect
 import logging
 import sys
 import threading
@@ -40,8 +43,16 @@ except ZoneInfoNotFoundError:
 # bounding how stale a derived frame could get if that ever failed.  A day
 # long, so no cache can expire in the middle of one.
 DAY_TTL = 24 * 3600
+# What is computed from the downloads is dropped with them, and it is what the page shows
+# until the next ones are there: a day's TTL ran out over every weekend.
+COMPUTED_TTL = 7 * DAY_TTL
 
 _ROLLOVER_LOCK = threading.Lock()
+
+
+# The moment the next stamp has to say: numbers read beside the ones on the page are of
+# when their reading began, not of when they took their place.
+_next_stamp: list[float] = []
 
 
 @st.cache_data(show_spinner=False, persist="disk")
@@ -52,7 +63,7 @@ def stamp() -> float:
     re-label day-old numbers "Updated just now".  No `ttl`: Streamlit ignores
     it on persisted caches (and logs a warning saying so on every boot).
     """
-    return time.time()
+    return _next_stamp.pop() if _next_stamp else time.time()
 
 
 def relative_time(ts: float) -> str:
@@ -122,8 +133,9 @@ def business_day(ts: float) -> date:
     return datetime.fromtimestamp(ts, TZ).date()
 
 
-def clear_everything() -> None:
-    """Forget every cached number, so the next run reloads from TestRail.
+def clear_everything(read_at: float | None = None) -> None:
+    """Forget every cached number, so the next run reloads from TestRail.  Given the
+    moment new ones were read, that is what they are stamped with.
 
     `st.cache_data.clear()` rather than a list of caches.  The ↻ button and
     the old watchdog each kept a hand-written list, the two had drifted apart,
@@ -134,6 +146,30 @@ def clear_everything() -> None:
 
     st.cache_data.clear()
     tr.reset_warm_state()
+    if read_at is not None:
+        _next_stamp[:] = [read_at]
+        stamp()
+
+
+def _forget_own_source(scope: str) -> None:
+    """Have *scope*'s own source read again by the next run that asks for it."""
+    from . import martech, nextgen_bs  # lazy: both import DAY_TTL
+    {"martech": martech, "next_gen": nextgen_bs}[scope].forget()
+    note_read(scope, None)
+
+
+def ask_for_new(scope: str) -> None:
+    """The ↻: new numbers for what is on the page.  Next Gen and Martech are read again
+    on the spot, in seconds, and nothing else is; it used to clear the whole dashboard,
+    so a ↻ pressed there left the next visitor of the Website a quarter of an hour of
+    loading.  TestRail's stay on the page while new ones are read (see `refresh`)."""
+    from . import refresh  # lazy: it imports this module
+    if scope in OWN_SOURCE:
+        _forget_own_source(scope)
+    elif is_ready():
+        refresh.start()
+    else:
+        clear_everything()
 
 
 # ── computed caches ───────────────────────────────────────────────────────────
@@ -166,12 +202,35 @@ _BY_VERSION[_CODE] = _COMPUTED
 
 
 def computed_cache(**kwargs):
-    """`st.cache_data(**kwargs)` for a value computed from downloaded data."""
+    """`st.cache_data(**kwargs)` for a value computed from downloaded data.
+
+    Kept under the reading it was computed from, as well as the code: a page that was
+    computing while new numbers took their place puts its result back after everything
+    was cleared, and it would have been shown among the new ones for the whole day."""
+    if "persist" not in kwargs:              # Streamlit ignores a TTL on those
+        kwargs.setdefault("ttl", COMPUTED_TTL)
+
     def wrap(fn):
         fn.__qualname__ = f"{fn.__qualname__}@{_CODE}"      # part of Streamlit's cache key
-        cached = st.cache_data(**kwargs)(fn)
-        _COMPUTED.append(cached)
-        return cached
+        signature = inspect.signature(fn)
+
+        def of_a_reading(reading, **arguments):
+            return fn(**arguments)
+
+        # The name without `functools.wraps`: Streamlit would take the arguments of *fn*
+        # for this one's, and *reading* for the first of them.
+        of_a_reading.__module__, of_a_reading.__qualname__ = fn.__module__, fn.__qualname__
+        cached = st.cache_data(**kwargs)(of_a_reading)
+
+        @functools.wraps(fn)
+        def current(*args, **kw):
+            bound = signature.bind(*args, **kw)
+            bound.apply_defaults()           # f("x") and f("x", its default) are one entry
+            return cached(stamp(), **bound.arguments)
+
+        current.clear = cached.clear
+        _COMPUTED.append(current)
+        return current
     return wrap
 
 
@@ -184,16 +243,26 @@ def clear_computed() -> int:
 
 
 def roll_over_if_new_day() -> bool:
-    """Clear everything if the numbers were fetched on an earlier business day.
+    """Ask for new numbers if the ones here were read on an earlier business day.
 
-    Returns True when this call did the clearing.  Checked again under the
-    lock: when several people open the dashboard in the morning, the first one
-    clears and restamps, and the rest see today's stamp and leave the reload
-    it started alone — a second clear would throw away a download in progress
-    at a rate limit that makes every request count.
+    With numbers of an earlier day in this process, they stay on the page and new ones
+    are read beside them (`refresh`).  With none — a process just started — everything is
+    cleared and the page loads: True when this call did the clearing.  Checked again
+    under the lock: when several people open the dashboard in the morning, the first one
+    clears and restamps, and the rest see today's stamp and leave the reload it started
+    alone — a second clear would throw away a download in progress at a rate limit that
+    makes every request count.
     """
     today = business_day(time.time())
+    for scope in OWN_SOURCE:
+        read = read_at(scope)
+        if read is not None and business_day(read) != today:
+            _forget_own_source(scope)
     if business_day(stamp()) == today:
+        return False
+    if is_ready():
+        from . import refresh  # lazy: it imports this module
+        refresh.start()
         return False
     with _ROLLOVER_LOCK:
         if business_day(stamp()) == today:

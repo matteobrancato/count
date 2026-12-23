@@ -145,6 +145,7 @@ html, body, .stApp {{
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }}
 [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] *:not(code):not(pre),
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] *:not(code):not(pre),
 [data-testid="stMetricValue"], [data-testid="stMetricLabel"],
 [data-testid="stWidgetLabel"] *, .stButton button p, .stButton button div,
 [data-testid="stTab"] [data-testid="stMarkdownContainer"],
@@ -155,6 +156,9 @@ h1, h2, h3, h4, h5, h6 {{
 /* ── Canvas & layout ──────────────────────────────────────────────────────── */
 .stApp {{ background: {c['canvas']}; }}
 [data-testid="stHeader"] {{ background: transparent; }}
+/* Room for the scrollbar whether it is there or not: without it the whole page moved
+   a few pixels sideways between a scope that scrolls and one that does not. */
+[data-testid="stMain"] {{ scrollbar-gutter: stable; }}
 /* The top padding is Streamlit's own header band (3.75rem): the Cloud toolbar
    (Share, ⋮) sits in it, so nothing of ours is drawn under it however narrow the
    window gets.  The page used to start 74px down only because three invisible
@@ -390,8 +394,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     white-space: nowrap !important;
 }}
 .st-key-freshness [class*="st-key-overview_open"] button:hover,
-.st-key-freshness [class*="st-key-overview_open"] button:focus,
-.st-key-freshness [class*="st-key-overview_open"] button:focus-visible,
+.st-key-freshness [class*="st-key-overview_open"] button:focus:not(:focus-visible),
 .st-key-freshness [class*="st-key-overview_open"] button:active {{
     transform: none !important;
     box-shadow: none !important;
@@ -402,11 +405,14 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     color: {c['brand']} !important;
     text-decoration: underline !important;
 }}
-/* Hide Streamlit's caret so the trigger reads as text, not as a control. */
+/* Hide Streamlit's caret so the trigger reads as text, not as a control — with the box
+   around it, or the last word stops short of the edge the table is aligned to. */
+.st-key-freshness [data-testid="stPopover"] button > div > div:has(> * > [data-testid="stIconMaterial"]),
 .st-key-freshness [data-testid="stPopover"] button svg,
 .st-key-freshness [data-testid="stPopover"] button [data-testid="stIconMaterial"] {{
     display: none !important;
 }}
+.st-key-freshness [data-testid="stPopover"] button > div {{ margin-right: 0 !important; }}
 /* ONE optical line for the two utility rows (tab-bar bar + summary legend).
    Streamlit centres each item's BOX, but a popover trigger, a markdown label
    and a bare glyph button have different line boxes, so their text landed on
@@ -440,6 +446,34 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
    knocked the labels out of alignment. */
 .fresh-at {{ font-size: 12px; color: {c['muted']}; white-space: nowrap; }}
 .fresh-at b {{ color: {c['text']}; font-weight: 600; }}
+/* New numbers on their way: a dot that breathes, and the words beside the date. */
+.fresh-note {{ font-size: 12px; color: {c['muted']}; }}
+.fresh-note::before {{
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 7px 1px 2px;
+    border-radius: 50%;
+    background: {c['brand']};
+}}
+/* Once they are there: words to click, as tall as the date beside them. */
+.st-key-show_new_numbers button {{
+    min-height: 0 !important;
+    height: auto !important;
+    padding: 0 2px !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: {c['brand']} !important;
+}}
+.st-key-show_new_numbers button p {{
+    font-size: 12px !important;
+    color: {c['brand']} !important;
+    font-weight: 600 !important;
+    line-height: 20px !important;
+}}
+.st-key-show_new_numbers button:hover p {{ text-decoration: underline; }}
 .st-key-freshness {{
     padding: 2px 0 8px;
     border-bottom: 1px solid {c['border']};
@@ -500,12 +534,18 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
     outline: none !important;
     transition: transform .2s var(--ease-out), color .15s ease !important;
 }}
-[class*="st-key-refresh_mini"] button:focus,
-[class*="st-key-refresh_mini"] button:focus-visible,
+[class*="st-key-refresh_mini"] button:focus:not(:focus-visible),
 [class*="st-key-refresh_mini"] button:active {{
     box-shadow: none !important;
     outline: none !important;
     background: transparent !important;
+}}
+/* Whoever goes through the page with the keyboard sees where they are: these controls
+   are bare text, and had no sign of it at all. */
+.st-key-freshness button:focus-visible, .st-key-summary_export button:focus-visible {{
+    outline: 2px solid {c['brand']} !important;
+    outline-offset: 3px;
+    border-radius: 4px !important;
 }}
 .st-key-freshness [class*="st-key-refresh_mini"] button:hover {{
     color: {c['brand']} !important;
@@ -526,7 +566,7 @@ h1 {{ font-weight: 800; letter-spacing: -0.03em; }}
 .st-key-coverage_anim [data-testid="stMetric"] {{ min-height: 131px; }}
 /* No hover on a card that does nothing: lifting is how a tile says it can be
    clicked (see "Clickable stat tiles"), and Martech's and Coverage's cannot. */
-[data-testid="stMetricValue"] {{ color: {c['ink']}; font-weight: 750; }}
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * {{ color: {c['ink']}; font-weight: 750; }}
 [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * {{
     color: {c['muted']};
     font-weight: 600;
@@ -678,6 +718,7 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
    for managers: RAG coverage bar, tidy number typography, hover rows. */
 .bl-summary {{
     overflow-x: auto;
+    margin-bottom: 10px;        /* what is written under it does not touch it */
     border: 1px solid {c['border']};
     border-radius: 14px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -685,6 +726,7 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
 }}
 .bl-summary table {{
     width: 100%;
+    margin: 0;                  /* Streamlit's 1rem was a white strip under the last row */
     border-collapse: collapse;
     font-size: 13px;
     font-variant-numeric: tabular-nums;
@@ -697,7 +739,8 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
     color: {c['muted']};
     text-transform: uppercase;
     letter-spacing: 0.03em;
-    border-bottom: 1px solid {c['border']};
+    border: solid {c['border']};
+    border-width: 0 0 1px;      /* Streamlit boxes every cell of a markdown table */
     /* Two-word headers wrap instead of forcing their column wide: "PARTIALLY
        AUTOMATED" on one line was the single biggest reason the table needed a
        horizontal scrollbar.  Bottom-aligned so one-line and two-line headers
@@ -715,14 +758,17 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
        ~30px and the scrollbar hid the Coverage column — the one read first. */
     padding: 11px 8px;
     color: {c['text']};
-    border-bottom: 1px solid {c['grid']};
+    border: solid {c['grid']};
+    border-width: 0 0 1px;
     white-space: nowrap;   /* numbers must never wrap */
 }}
 /* Breathing room against the rounded border, without paying for it on all
    thirteen columns. */
 .bl-summary th:first-child, .bl-summary td:first-child {{ padding-left: 15px; }}
 .bl-summary th:last-child,  .bl-summary td:last-child  {{ padding-right: 15px; }}
-.bl-summary tr:last-child td {{ border-bottom: none; }}
+/* Coverage starts on the left, right after a column of numbers aligned to the right. */
+.bl-summary th.l:not(:first-child), .bl-summary td.l:not(:first-child) {{ padding-left: 22px; }}
+.bl-summary tbody tr:last-child td {{ border-bottom: none; }}
 /* Where the table is wider than the window (a phone, a half-width window) it
    scrolls sideways, and the Business Unit stays: the coverage is the last column,
    and a percentage with no name beside it belongs to nobody. */
@@ -901,10 +947,12 @@ a:hover {{ color: {c['brand_strong']}; text-decoration: underline; }}
 /* The legend under "Automated": names for the icons, wrapped rather than allowed
    to widen the column. */
 .bl-summary .fw-legend {{
-    max-width: 132px;
     margin-left: auto;
-    white-space: normal;
+    white-space: nowrap;
     line-height: 1.35;
+}}
+@media (max-width: 1240px) {{                 /* the column has no room for one line */
+    .bl-summary .fw-legend {{ max-width: 132px; white-space: normal; }}
 }}
 /* Coverage with the partial gaps out of the baseline — a second, quieter line
    under the bar, right-aligned with the percentage above it.  Same treatment as
@@ -1221,7 +1269,9 @@ footer {{ visibility: hidden; height: 0; }}
   .cov-fill {{ transform-origin: left; animation: barIn 0.28s var(--ease-out); }}
   /* A Business Unit's window comes forward instead of blinking in.  No `both`: the
      transform must not outlive the entrance (see above). */
-  @keyframes windowIn {{ from {{ opacity: 0; transform: translateY(8px) scale(0.985); }} }}
+  /* No scale: a grid measures itself while the window opens, and kept the size of the
+     smaller one, 15px short of the edge. */
+  @keyframes windowIn {{ from {{ opacity: 0; transform: translateY(8px); }} }}
   [data-testid="stDialog"] [role="dialog"] {{ animation: windowIn 0.22s var(--ease-out); }}
 }}
 /* Asked for less motion: colours still answer the pointer, nothing moves. */

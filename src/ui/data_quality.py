@@ -40,7 +40,7 @@ import streamlit as st
 
 from .. import nextgen_bs
 from ..bu_rules import ALL_COUNTRY_TOKENS, ALL_RULES
-from ..freshness import DAY_TTL, computed_cache
+from ..freshness import computed_cache
 from .styles import section_title
 
 logger = logging.getLogger(__name__)
@@ -61,8 +61,14 @@ def _in_regression(labels) -> bool:
                                          or "big_regr_mobile" in labels)
 
 
-@computed_cache(ttl=DAY_TTL, show_spinner=False)
 def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
+    """All applicable checks for *scope*, from the numbers on the page."""
+    return (_scan_next_gen(nextgen_bs.read_at()) if scope == "next_gen"
+            else _scan_testrail(scope))
+
+
+@computed_cache(show_spinner=False)
+def _scan_testrail(scope: str) -> dict[str, pd.DataFrame]:
     """All applicable checks for *scope*.  Raises on failure so st.cache_data
     never caches an error (retried next rerun).
 
@@ -71,8 +77,6 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
     suspicious-areas and unknown-rows checks run."""
     from .backlog_tab import COUNTRY_COL, _load_scope
 
-    if scope == "next_gen":
-        return _scan_next_gen()
     raw, _auto, rules = _load_scope(scope)   # raw is already non-deprecated
     out: dict[str, pd.DataFrame] = {}
 
@@ -171,16 +175,61 @@ def _scan(scope: str = "website") -> dict[str, pd.DataFrame]:
     out["unknown_rows"] = pd.DataFrame(unknown_rows)
     out["counted_dead"] = pd.DataFrame(dead_rows)
 
+    out["label_missing"] = _automated_without_the_label(raw, rules, {
+        bu: exp for (bu, bu_scope), exp in expanded_by_bu.items() if bu_scope == scope})
     out["playwright_migration"] = _playwright_migration(raw)
 
     return out
 
 
-def _scan_next_gen() -> dict[str, pd.DataFrame]:
+def _automated_without_the_label(raw: pd.DataFrame, rules: list,
+                                 expanded_by_bu: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Cases whose status field says automated and whose rows do not, because that field
+    speaks only for the cases carrying a label (`playwright`) and theirs is missing.
+    The Unknown ones are left out: they have a check of their own."""
+    from . import backlog_tab as bl
+
+    if raw.empty or "labels" not in raw.columns:
+        return pd.DataFrame()
+    cases = (raw.drop_duplicates("case_id").assign(case_id=lambda d: d["case_id"].astype(int))
+             .set_index("case_id"))
+    found = []
+    for bu, exp in expanded_by_bu.items():
+        if "category" not in exp.columns:
+            continue
+        rules_bu = [r for r in rules if r.bu == bu]
+        shown = (exp.assign(case_id=exp["case_id"].astype(int))
+                 .groupby("case_id")["category"].agg(lambda s: set(s)))
+        for cid, cats in shown.items():
+            if not cats <= {"backlog", "not_applicable"} or cid not in cases.index:
+                continue
+            case = cases.loc[cid]
+            have = {str(x).strip().lower() for x in case["labels"]} \
+                if isinstance(case["labels"], list) else set()
+            for col in bl._read_status_cols(raw, rules_bu):
+                missing = [g - have for g in bl._label_gates(rules_bu, col)]
+                if case[col] in bl._STATUS_AUTO and all(missing):
+                    found.append({
+                        "bu": bu, "case_id": cid, "title": str(case.get("title", ""))[:80],
+                        "field": col.removeprefix("status_"), "says": case[col],
+                        "missing_label": ", ".join(sorted(missing[0])),
+                        "counted_as": ", ".join(sorted(bl._CATEGORY_LABELS[c] for c in cats)),
+                        "url": case.get("url", "")})
+                    break
+    return pd.DataFrame(found)
+
+
+@computed_cache(show_spinner=False)
+def _scan_next_gen(read_at: float) -> dict[str, pd.DataFrame]:
     """Where Next Gen's plan and its cases do not say the same.  Not the TestRail checks:
-    the figures come from the plan, so what can be wrong with them is there."""
+    the figures come from the plan, so what can be wrong with them is there.  *read_at*
+    makes one entry per reading: this source is read again on its own (`forget`)."""
     return {"ng_disagree": nextgen_bs.disagreement_list(),
             "ng_outside": nextgen_bs.outside_the_plan()}
+
+
+# The field a Playwright case is automated by: it has none of its own.
+PLAYWRIGHT_FIELD = "status_Automation Status"
 
 
 def _playwright_migration(raw: pd.DataFrame) -> pd.DataFrame:
@@ -226,6 +275,9 @@ def _playwright_migration(raw: pd.DataFrame) -> pd.DataFrame:
             continue                                  # clean migration
         problem = ("labelled playwright but no automated status — counts as "
                    "Backlog, not as Playwright" if not automated
+                   else "its Automation Status is not automated: another tool's field is, and "
+                        "the label makes it count as Playwright"
+                   if PLAYWRIGHT_FIELD in status_cols and PLAYWRIGHT_FIELD not in automated
                    else "still carries a Testim status — clean the old field")
         rows.append({
             "case_id": int(row["case_id"]),
@@ -412,6 +464,9 @@ _AFFECTS_FIGURES = [
      "automated-looking value in a field this BU's rules do not read, "
      "a country field left empty, or no status at all.  (A case automated on "
      "some other country/device counts as Partially Automated, not here.)"),
+    ("label_missing", "Automated in the field, not counted as such",
+     "On this Business Unit the field counts only on a case with the label, and these do "
+     "not have it. Either the label is missing or the field is out of date."),
     ("counted_dead", "Counted, from an area to be deleted",
      "Regression cases in a section named like 'to be deleted' or 'deprecated': "
      "they are in the figures until they are deleted or marked Deprecated."),

@@ -18,6 +18,7 @@ ID means different country tokens in different projects.  For example, ID=3 mean
 """
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -25,6 +26,9 @@ from . import testrail_client as tr
 from .freshness import computed_cache
 
 
+# A few hundred labels, asked for a million times in one evaluation of the rules: a third
+# of its time went in normalising them again (2026-12-23).
+@functools.lru_cache(maxsize=4096)
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip().lower())
 

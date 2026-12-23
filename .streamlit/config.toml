@@ -4,7 +4,9 @@ primaryColor = "#2E5BFF"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4F6FB"
 textColor = "#0F172A"
-font = "sans serif"
+# The typeface of the page, set here so that the grids have it too: they are drawn on a
+# canvas, which no style sheet reaches.
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap, sans-serif"
 
 [server]
 maxUploadSize = 50

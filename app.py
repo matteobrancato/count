@@ -23,7 +23,7 @@ for _wait in (0.1, 0.2, 0.4, 0.8, 1.6, None):
             # code, or the new app.py runs against them (see deploy_guard).
             deploy_guard.reload_after_deploy()
 
-            from src import features, freshness, nextgen_bs
+            from src import features, freshness, nextgen_bs, refresh
             from src import testrail_client as tr
             from src.methodology import METHODOLOGY_MD
             from src.ui import (
@@ -32,6 +32,7 @@ for _wait in (0.1, 0.2, 0.4, 0.8, 1.6, None):
                 global_filter,
                 isolation,
                 overview_tab,
+                refresh_note,
                 styles,
             )
             from src.ui.styles import COLORS
@@ -112,6 +113,7 @@ def _overview_dialog() -> None:
     """Cross-BU automated totals — a window, not a tab.  Its body runs only
     while it is open: as a tab it re-ran on every visit, and it answers a
     question people ask now and then, not the one they open the page for."""
+    refresh_note.window_drawn()
     if not freshness.is_ready():
         st.caption("Available once the data has finished loading.")
         return
@@ -149,6 +151,7 @@ def _utility_bar(scope: str):
         read_at = freshness.read_at(scope)
         ready = (read_at is not None if scope in freshness.OWN_SOURCE
                  else freshness.is_ready())
+        refresh_note.page_says(scope, read_at)
         with data:
             if read_at is not None:
                 # A date, not "10h ago": these numbers get screenshotted, and an
@@ -163,11 +166,15 @@ def _utility_bar(scope: str):
                     f"{freshness.relative_time(read_at)}'>Data as of "
                     f"<b>{freshness.as_of(read_at)}</b></span>",
                     unsafe_allow_html=True)
-            # No help tooltip: it rendered a large card covering the label.  The ↻
+            # New numbers already on their way: say so, and nothing to press.  No help
+            # tooltip on the ↻: it rendered a large card covering the label, and the
             # glyph + hover rotation are self-explanatory.
-            if st.button("↻", key="refresh_mini"):
-                freshness.clear_everything()
+            coming = scope not in freshness.OWN_SOURCE and refresh_note.needed()
+            if not (coming and refresh.running()) and st.button("↻", key="refresh_mini"):
+                freshness.ask_for_new(scope)
                 st.rerun()
+            if coming and ready:
+                refresh_note.render(read_at)
         # Each only where it has something to say: a control that could only answer
         # "not here" is clutter.
         with links:
@@ -276,15 +283,16 @@ def _warm_up(cold: bool) -> None:
 # -------------------------------------------------------------------- main
 def main() -> None:
     _t_main = time.perf_counter()
+    refresh_note.page_drawn()
     with _timed("Styles"):
         # The global design system — purely cosmetic, must run first.
         styles.inject()
     if not _creds_ok():
         st.stop()
 
-    # The first run of a new business day clears yesterday's numbers; every
-    # other run of the day is a cache hit.  Decided before anything is drawn,
-    # so the freshness bar and the loader agree on it.
+    # The first run of a new business day has new numbers read, beside yesterday's if
+    # they are here; every other run of the day is a cache hit.  Decided before anything
+    # is drawn, so the freshness bar and the loader agree on it.
     try:
         with _timed("Daily rollover check"):
             freshness.roll_over_if_new_day()
@@ -322,7 +330,7 @@ def main() -> None:
 
     scope, _ = global_filter.current()
     # Next Gen and Martech are read from elsewhere, in seconds: whoever opens one of
-    # them first in the morning does not sit through TestRail's ten minutes for it.
+    # them in a process that has just started does not sit through TestRail's download.
     cold = not_loaded and scope not in freshness.OWN_SOURCE
     if len(_SECTIONS) > 1:
         # Wrap the tab bar in a relative-positioned zone so the utility bar can

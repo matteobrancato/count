@@ -574,6 +574,12 @@ def _fetch_folders() -> dict[int, dict]:
     return out
 
 
+def forget() -> None:
+    """Have the plan, the cases and the folders read again when they are next asked for."""
+    for read in (_fetch_plan, _fetch_raw, _fetch_folders):
+        read.clear()
+
+
 def folder_paths() -> dict[int, str]:
     """{folder id: "Baseline > Stock service > Swagger"}, the shape the coverage by
     area reads TestRail's sections in."""
@@ -770,7 +776,7 @@ def disagreement_list() -> pd.DataFrame:
     keys = ["service", "case_id", "title", "result", "status"]
     return pd.DataFrame([
         {"case": case, "url": case_url(by_id[case]), "service": service, "title": title,
-         "result in the plan": result, "status of the case": status,
+         "result in the plan": result.capitalize(), "status of the case": status,
          "runs": ", ".join(sorted(own["bu"]))}
         for (service, case, title, result, status), own in found.groupby(keys, sort=True)])
 

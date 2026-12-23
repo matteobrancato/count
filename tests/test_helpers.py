@@ -320,7 +320,11 @@ class TestOnlyTheOpenTabRuns:
         assert kw.get("on_change") == "'rerun'", kw
         assert "key" in kw, "a lazy tab bar needs a key to remember the selection"
 
-    def test_every_section_is_a_tab_and_renders_something(self):
+    def test_every_section_is_a_tab_and_renders_something(self, monkeypatch):
+        import deploy_guard
+        # Else the first import of app drops every src module, and the tests after this
+        # one go on with modules the code no longer uses.
+        monkeypatch.setattr(deploy_guard, "reload_after_deploy", list)
         import app  # noqa: F401 — importing runs set_page_config harmlessly
         labels = [label for label, _fn, _anim in app._SECTIONS]
         assert len(labels) == len(set(labels))

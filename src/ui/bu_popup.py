@@ -23,7 +23,7 @@ import html
 import streamlit as st
 
 from .. import features
-from . import global_filter, isolation
+from . import global_filter, isolation, refresh_note
 
 # ONE handler for the page, kept for the life of the page.  Measured live,
 # 2026-11-02: after the whole page reran (a change of scope) Streamlit ran the
@@ -122,6 +122,9 @@ def _sections() -> list[tuple[str, object, str]]:
 
 
 def _body(scope: str, bu: str) -> None:
+    # A page left open since before the last reading: it is drawn again first.
+    if refresh_note.page_is_behind(scope):
+        st.rerun()
     if scope == "martech":
         from . import martech_tab
         isolation.render_isolated(lambda: martech_tab.render_bu(bu),
@@ -142,5 +145,6 @@ def open_for(scope: str, bu: str) -> None:
     """Open the window for *bu* in *scope*.  Only one dialog may be drawn per
     run, which holds: the Overview dialog is opened by a button, never on the
     run a table row was clicked."""
+    refresh_note.window_drawn()
     title = bu if scope == "website" else f"{bu} · {global_filter.scope_label(scope)}"
     st.dialog(title, width="large")(_body)(scope, bu)

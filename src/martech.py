@@ -192,7 +192,7 @@ def _get(endpoint: str) -> Any:
 
 
 # Downloaded data: plain @st.cache_data, kept across a deploy and cleared by the
-# daily rollover or ↻ (`freshness.clear_everything` clears every cache).  A
+# daily rollover or ↻ (`forget`, and `freshness.clear_everything` with all the rest).  A
 # failure raises, so it is never cached for the day.
 @st.cache_data(ttl=DAY_TTL, show_spinner=False)
 def fetch_statuses() -> dict[int, str]:
@@ -205,6 +205,12 @@ def fetch_statuses() -> dict[int, str]:
 def _fetch_plan(plan: int) -> dict:
     return {"plan": _get(f"get_plan/{plan}"), "read_at": time.time(),
             "base_url": credentials().base_url}
+
+
+def forget() -> None:
+    """Have the plan, its statuses and its tests read again when they are next asked for."""
+    for read in (fetch_statuses, _fetch_plan, fetch_run_tests):
+        read.clear()
 
 
 def fetch_plan() -> dict:

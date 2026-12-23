@@ -10,9 +10,9 @@ countries, devices and frameworks.
 
 The app pulls test case data directly from the TestRail API and processes it
 through a rule engine that understands each BU's specific field names, country
-tokens and automation frameworks. The data is loaded once a day, by the first
-visit, and served from cache for the rest of it — so after that first load every
-visit and every interaction is instant.
+tokens and automation frameworks. The data is read once a day, at the first
+visit, while the page keeps showing the previous reading under its own date — so
+every visit and every interaction is instant.
 
 **Jira** is optional: with its keys, the Extended Production Sanity run shows the
 title and status of the bugs its cases cite.
@@ -46,7 +46,8 @@ modules are not imported, so nothing is asked of Gemini or, for incidents, of Ji
 Closing the window (✕, Esc, a click outside) leaves the table where it was; the tab last used stays selected from one BU to the next.
 
 The utility bar under the title says when the numbers on screen were read (and ↻
-reads them again), and opens **How numbers are calculated**, **Data quality** — the
+reads them again: a scope with a source of its own on the spot, TestRail's in the
+background, with the time left beside the date), and opens **How numbers are calculated**, **Data quality** — the
 TestRail hygiene checklist, with its number of findings — and **🧭 Overview**, a window of cross-BU
 totals — Smoke Suite, All Automated and Production Sanity — by country and
 device, over any subset of BUs. These are *automated* counts, not baseline
@@ -151,6 +152,8 @@ app.py                      Streamlit entry point: credential gate, top bar
 │   │                       country tokens, BU aliases (Dexter)
 │   ├── freshness.py        Once-a-day reload: the "fetched at" stamp, the daily
 │   │                       rollover and the one function that clears every cache
+│   ├── refresh.py          Reads a new set of numbers beside the one on the page
+│   │                       and swaps the two in one step
 │   ├── rules_engine.py     Evaluates rules → raw_cases + automated DataFrames,
 │   │                       framework precedence, cache warm-up
 │   ├── metrics.py          Aggregation helpers (smoke, totals, prod sanity)
@@ -265,22 +268,27 @@ defined by the "Test Automation PRD Run" checkbox — that field no longer count
 A hygiene checklist computed from the frames already in cache — zero extra
 TestRail calls. It surfaces baseline cases with no country token, cases
 attributable to no BU at all, "to be deleted" sections that still hold active
-cases, and every Unknown row with the reason it went unknown, downloadable as a
-workbook for the clean-up work. It lives behind the **🧹 Data quality** popover
+cases, cases whose field says automated but that lack the label it needs, and every
+Unknown row with the reason it went unknown, downloadable as a workbook for the
+clean-up work. It lives behind the **🧹 Data quality** popover
 in the utility bar above the tabs, which carries the current finding count.
 
 **Caching and freshness**
-The numbers are loaded **once per business day** (Europe/Rome), then kept all
-day. The first run of a new day finds numbers stamped on an earlier one, clears
-every cache and reloads; every other run that day is a cache hit
-(`src/freshness.py`). There is no timed refresh. The **↻** next to the
-"Updated …" label forces a reload at any time, for everyone.
+The numbers are read **once per business day** (Europe/Rome), then kept all day
+(`src/freshness.py`). The first run of a new day finds numbers of an earlier one and
+starts a thread that reads every suite again (`src/refresh.py`): until it has them
+all the page shows the ones it has, under their date, then the whole set changes in
+one step. A reading that fails changes nothing, says so beside the date, and is tried
+again by a later visit (after 2 minutes, then 4, up to 30). The **↻** starts the same
+thing at any time; on Next Gen and Martech it reads that source alone, on the spot.
+There is no timed refresh. Only a process that has just started has nothing to show,
+and draws the loading box.
 
 The TestRail payloads are persisted to disk, so a restart does not cost a
-reload; derived frames are cached in memory for the day. On startup `warmup_cache()`
-fetches every suite in parallel and pre-computes the expansion per scope, so
-switching tabs is instant. The Mobile App scope is deferred — it loads the first
-time someone selects it.
+reload; derived frames are cached in memory until the next reading. On startup
+`warmup_cache()` fetches every Website suite in parallel and pre-computes the
+expansion, so switching tabs is instant. There the Mobile App scope is deferred — it
+loads the first time someone selects it; a refresh reads it with the rest.
 
 **The reload is bounded by TestRail's API limit, not by the app.** The limit has
 moved a lot (about 180 requests/minute until August 2026, 5 from mid-August, 20

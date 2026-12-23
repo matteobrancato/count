@@ -3529,6 +3529,11 @@ class TestPreBuildsNeverBlockAClick:
     """Measured live: 196 s of pre-building AFTER the dashboard was on screen,
     during which every click waited.  The pre-builds now run in a thread."""
 
+    @staticmethod
+    def _wait_until_done(eng):
+        assert eng._PREBUILD_LOCK.acquire(timeout=5), "the pre-build never released its lock"
+        eng._PREBUILD_LOCK.release()
+
     def test_it_returns_at_once_and_builds_in_the_background(self, monkeypatch):
         import threading
         import time
@@ -3546,6 +3551,7 @@ class TestPreBuildsNeverBlockAClick:
         assert time.time() - t0 < 0.2          # the caller did not wait
         assert started.wait(1)                  # but the work did start
         release.set()
+        self._wait_until_done(eng)              # or the next test finds it still running
 
     def test_only_one_runs_at_a_time(self, monkeypatch):
         """Sessions finishing a load together must not each start one."""
@@ -3557,14 +3563,7 @@ class TestPreBuildsNeverBlockAClick:
         assert eng.prebuild_in_background() is True
         assert eng.prebuild_in_background() is False
         release.set()
-        for _ in range(50):                     # let the first one finish
-            if eng._PREBUILD_LOCK.acquire(blocking=False):
-                eng._PREBUILD_LOCK.release()
-                break
-            import time
-            time.sleep(0.02)
-        else:
-            raise AssertionError("the pre-build never released its lock")
+        self._wait_until_done(eng)
 
     def test_nothing_it_calls_needs_a_session(self):
         """A background thread has no ScriptRunContext: session_state or a

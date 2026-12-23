@@ -38,7 +38,7 @@ from .bu_rules import (
     filter_conditional_tokens,
 )
 from .field_resolver import FieldRegistry, get_registry
-from .freshness import DAY_TTL, computed_cache
+from .freshness import computed_cache
 
 logger = logging.getLogger(__name__)
 
@@ -636,7 +636,7 @@ _PROGRESS_HOOK = None
 # No built-in spinner: the startup warm-up (warmup_cache) drives its own verbose
 # status, and after warm-up every call is a cache hit — so a spinner here would
 # only ever double up with the warm-up status.
-@computed_cache(show_spinner=False, ttl=DAY_TTL)
+@computed_cache(show_spinner=False)
 def _evaluate_rules_cached(rule_names: tuple[str, ...]) -> ExpansionResult:
     # Clear the label memo HERE, not in the single-flight wrapper above: that
     # wrapper runs on every call, cache hits included, so clearing there wiped

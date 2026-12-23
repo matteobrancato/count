@@ -117,10 +117,10 @@ def project(monkeypatch):
         monkeypatch.setattr(ng, "load", lambda: (list(cases), 1_797_840_000.0))
         monkeypatch.setattr(ng, "folder_paths", lambda: paths or {7: "Baseline > Stock"})
         monkeypatch.setattr(ng, "configured", lambda: True)
-        bl._build_tile_evidence.clear()
-        data_quality._scan.clear()
+        bl._nextgen_evidence.clear()
+        data_quality._scan_next_gen.clear()
     yield install
-    for cache in (bl._build_tile_evidence, data_quality._scan):
+    for cache in (bl._nextgen_evidence, data_quality._scan_next_gen):
         cache.clear()
 
 
@@ -502,8 +502,8 @@ class TestNothingIsLeftOutInSilence:
         found = data_quality._scan("next_gen")["ng_disagree"]
         assert found[["case", "result in the plan", "status of the case", "runs"]].values.tolist() \
             == [["C1", "Passed with issue", "Not automated", "Watsons Turkey"],
-                ["C1", "passed", "Not automated", "Drogas"],
-                ["C2", "untested", "Automated", "Drogas"]]
+                ["C1", "Passed", "Not automated", "Drogas"],
+                ["C2", "Untested", "Automated", "Drogas"]]
         assert data_quality.finding_count("next_gen") == 3
 
     def test_the_page_says_how_many_automated_ones_the_case_does_not_back(self, project):
@@ -587,9 +587,9 @@ class TestItGoesThroughTheBacklogs:
                                        by="Service")
         assert '<th class="l">Service</th>' in table
         row = table[table.index("Store Service MVP1"):table.index("Store Service MVP2")]
-        assert "66.9%" in row and "excl. Not Applicable" in row and "100.0%" in row
+        assert "66.9%" in row and "vs Automatable" in row and "100.0%" in row
         row = table[table.index("Waiting Room"):table.index("Form Management")]
-        assert "excl. Not Applicable" not in row           # the same figure twice
+        assert "vs Automatable" not in row           # the same figure twice
         row = table[table.index("Importer"):table.index("CMS (draft)")]
         assert "Nothing to automate" in row
 

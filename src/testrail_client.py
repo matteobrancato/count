@@ -7,6 +7,7 @@ When "next" is null we are done. We follow the next link (relative) until exhaus
 from __future__ import annotations
 
 import logging
+import pickle
 import re
 import sys
 import threading
@@ -130,6 +131,7 @@ def _shared_state() -> SimpleNamespace:
         "pace_interval": lambda: 60.0 / _paced_per_account(_SEED_LIMIT),
         "stats_lock": threading.Lock, "requests_served": lambda: 0,
         "sf_guard": threading.Lock, "sf_locks": dict,
+        "staged": dict,                      # payloads waiting to become the caches
     }
     for name, make in defaults.items():
         if not hasattr(state, name):
@@ -523,29 +525,52 @@ def _get_client() -> TestRailClient:
     return _CLIENT
 
 
+# What each payload is and how TestRail is asked for it.  One table for the two ways
+# of reading: the caches below, and `download_everything`, which reads a whole new set
+# beside the one on the page.
+_READERS = {
+    "case_fields": lambda c: c.get_case_fields(),
+    "case_types": lambda c: c.get_case_types(),
+    "priorities": lambda c: c.get_priorities(),
+    "suite": lambda c, suite_id: c.get_suite(suite_id),
+    "sections": lambda c, project_id, suite_id: c.get_sections(project_id, suite_id),
+    "cases": lambda c, project_id, suite_id: [
+        _slim_case(case) for case in c.get_cases(project_id, suite_id)],
+    # {label id: label name}
+    "labels": lambda c, project_id: {
+        int(lbl["id"]): lbl.get("title", lbl.get("name", "")) for lbl in c.get_labels(project_id)},
+}
+
+
+def _read(kind: str, *args: int) -> Any:
+    """One payload: from the set just downloaded when there is one, else from TestRail."""
+    staged = _S.staged.get((kind, *args))
+    return pickle.loads(staged) if staged is not None else _READERS[kind](_get_client(), *args)
+
+
 @st.cache_data(show_spinner=False, persist="disk")
 def fetch_case_fields() -> list[dict]:
-    return _get_client().get_case_fields()
+    return _read("case_fields")
 
 
 @st.cache_data(show_spinner=False, persist="disk")
 def fetch_case_types() -> list[dict]:
-    return _get_client().get_case_types()
+    return _read("case_types")
 
 
 @st.cache_data(show_spinner=False, persist="disk")
 def fetch_priorities() -> list[dict]:
-    return _get_client().get_priorities()
+    return _read("priorities")
 
 
 @st.cache_data(show_spinner=False, persist="disk")
 def fetch_suite(suite_id: int) -> dict:
-    return _get_client().get_suite(suite_id)
+    return _read("suite", suite_id)
 
 
 @st.cache_data(show_spinner=False, persist="disk")
 def _fetch_sections_cached(project_id: int, suite_id: int) -> list[dict]:
-    return _get_client().get_sections(project_id, suite_id)
+    return _read("sections", project_id, suite_id)
 
 
 def fetch_sections(project_id: int, suite_id: int) -> list[dict]:
@@ -574,7 +599,7 @@ def _slim_case(case: dict) -> dict:
 
 @st.cache_data(show_spinner=False, persist="disk")
 def _fetch_cases_cached(project_id: int, suite_id: int) -> list[dict]:
-    return [_slim_case(c) for c in _get_client().get_cases(project_id, suite_id)]
+    return _read("cases", project_id, suite_id)
 
 
 def fetch_cases(project_id: int, suite_id: int) -> list[dict]:
@@ -585,8 +610,7 @@ def fetch_cases(project_id: int, suite_id: int) -> list[dict]:
 @st.cache_data(show_spinner=False, persist="disk")
 def _fetch_labels_cached(project_id: int) -> dict[int, str]:
     """Return {label_id: label_name} for the given project."""
-    raw = _get_client().get_labels(project_id)
-    return {int(lbl["id"]): lbl.get("title", lbl.get("name", "")) for lbl in raw}
+    return _read("labels", project_id)
 
 
 def fetch_labels(project_id: int) -> dict[int, str]:
@@ -769,3 +793,61 @@ def prefetch_all_suites(suite_ids: list[int], on_progress=None) -> None:
         logger.warning(
             "prefetch: %d requests in %.0fs = %.1f/min; pacer believes %s req/min",
             sent, secs, sent * 60 / secs, _effective_limit())
+
+
+# ------------------------------------------------- a whole new set, beside the old one
+def download_everything(suite_ids: list[int], on_request=None) -> dict[tuple, bytes]:
+    """{(kind, ids…): pickled payload}: every payload the dashboard reads, asked of
+    TestRail again and returned without touching a cache (see `refresh`).
+
+    All or nothing: one payload missing raises, because a set of numbers read half today
+    and half yesterday is of no day.  Pickled one by one as they arrive, the way the
+    caches keep them: the objects would weigh several times as much for the length of
+    the download.  *on_request* is called at every step with nothing, for whoever
+    shows the progress.
+    """
+    client = _get_client()
+    _start_probe_window()
+
+    def read(key: tuple) -> tuple[tuple, Any]:
+        value = _READERS[key[0]](client, *key[1:])
+        if on_request:
+            on_request()
+        return key, value
+
+    out: dict[tuple, bytes] = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        def gather(keys: list[tuple]) -> None:
+            futures = [pool.submit(read, k) for k in keys]
+            try:
+                for future in futures:
+                    key, value = future.result()
+                    out[key] = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+            except BaseException:
+                for future in futures:            # nobody needs the rest any more
+                    future.cancel()
+                raise
+
+        gather([("case_fields",), ("case_types",), ("priorities",),
+                *(("suite", sid) for sid in suite_ids)])
+        project = {sid: int(pickle.loads(out["suite", sid])["project_id"]) for sid in suite_ids}
+        gather([*(("labels", pid) for pid in sorted(set(project.values()))),
+                *((kind, pid, sid) for sid, pid in project.items()
+                  for kind in ("sections", "cases"))])
+    return out
+
+
+def adopt(payloads: dict[tuple, bytes], clear=lambda: None) -> None:
+    """Make *payloads* the cached ones, in place of what *clear* empties.  They are at
+    hand before that: whoever reads a cache in between gets it from the same set,
+    without a request."""
+    fetch = {"case_fields": fetch_case_fields, "case_types": fetch_case_types,
+             "priorities": fetch_priorities, "suite": fetch_suite,
+             "sections": fetch_sections, "cases": fetch_cases, "labels": fetch_labels}
+    _S.staged = payloads
+    try:
+        clear()
+        for kind, *ids in payloads:
+            fetch[kind](*ids)
+    finally:
+        _S.staged = {}

@@ -219,7 +219,7 @@ def test_a_computed_number_belongs_to_the_code_that_computed_it():
     key of its own, the new code never reads it."""
     from src import freshness
     from src.ui import data_quality
-    assert data_quality._scan.__wrapped__.__qualname__ == f"_scan@{freshness._CODE}"
+    assert data_quality._scan_testrail.__wrapped__.__qualname__ == f"_scan_testrail@{freshness._CODE}"
 
 
 def test_what_another_version_left_in_memory_is_freed(monkeypatch):
