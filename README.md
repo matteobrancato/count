@@ -250,7 +250,9 @@ The Coverage tab's **Total** view has no baseline to expand — it spans every c
 Three generations of tooling, oldest to newest: Java → Testim → Playwright. A
 case can carry traces of more than one, so every row is attributed to the
 **newest** framework covering it. The breakdown therefore sums exactly to
-Automated, with no row counted twice.
+Automated, with no row counted twice. The label decides which one is newest: an
+automated row of a case labelled `playwright` is Playwright even while the automated
+field is still Testim's (confirmed on 24 December 2026).
 
 Playwright has no status field of its own: a Playwright case sets the generic
 `Automation Status` **and** carries the `playwright` label. On the BUs whose

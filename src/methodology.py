@@ -63,6 +63,10 @@ device and in more than one country. Each *(case × country × device)* pair is 
 **row**, so the row count is larger than the number of distinct cases. Both are
 shown: the big number is rows, the small caption is unique cases.
 
+**Languages** — a country counts once, whatever languages its site has. A test run can
+show more tests than there are rows here: Kruidvat's regression runs every Belgian test
+twice, in French and in Dutch, from one case with one label and one status.
+
 **Opening a Business Unit** — a click on a BU in the Backlog table opens its
 window, with its Detail and its Coverage by area. The numbers are the same as
 anywhere else; the window only gathers what is specific to one BU in one place. It
@@ -180,8 +184,9 @@ counted once.
 **Frameworks** — the three generations of tooling, oldest to newest: Java,
 Testim, then Playwright. A test can carry more than one, so each row is
 attributed to the **newest** framework that covers it — the percentages add up
-to 100% and no row is counted twice. A Playwright test carries "Automation
-Status" = automated **plus** the `playwright` label; Testim and Java have their
+to 100% and no row is counted twice. An automated row is Playwright when its case
+carries the `playwright` label, even while the field that says automated is still
+Testim's; the label alone automates nothing. Testim and Java have their
 own status fields per BU. On Kruidvat, Trekpleister, Watsons Turkey and Watsons Ukraine
 the generic field counts only on a case carrying the `playwright` label: it is what
 tells such a case from an older one with the same field filled, so a case missing it
@@ -256,6 +261,8 @@ METHODOLOGY_FOR_LLM = ("""
 - Production Sanity and Extended Production Sanity are counted in ROWS, the
   same basis as the regression
   baseline, so the Coverage tab and the Backlog tab report one number for it.
+- Languages are not counted: Belgium is one country here, while Kruidvat's regression
+  runs execute it twice (French and Dutch), so a run shows more tests than rows.
 - Countries: each BU runs in several countries; a case is attributed to a BU by
   the country tokens in its `multi_countries` field.  Suites shared between BUs
   (e.g. Eastern Europe) are split per country.
@@ -308,8 +315,9 @@ METHODOLOGY_FOR_LLM = ("""
   exactly, never more.  Playwright comes from the `playwright` case label;
   Java and Testim from their Automation Status fields.  Mobile App uses its
   own tooling.
-- A Playwright case needs BOTH "Automation Status" = automated AND the
-  `playwright` label.  The label alone never makes a case automated.
+- An automated row whose case carries the `playwright` label is Playwright, even
+  when the automated field is still Testim's.  The label alone never makes a case
+  automated.
 - Automation save (indicative) = a configured coefficient (manual effort per
   configuration per release cycle) × the BU's configurations: × all rows =
   manual effort of all tests, × automated rows = effort saved, × Backlog rows
